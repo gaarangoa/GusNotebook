@@ -2193,9 +2193,7 @@ button:disabled { opacity: .55; cursor: default; }
 .agent-folder-line, .agent-folder-overview { display: flex; align-items: center; gap: 5px; padding: 5px 4px; border-radius: 4px; cursor: pointer; }
 .agent-folder-overview { width: 100%; border: 0; margin-bottom: 5px; font: inherit; background: transparent; color: var(--text); }
 .agent-folder-line:hover, .agent-folder-overview:hover { background: var(--hover); }
-.agent-history-folders [aria-current="location"] > .agent-folder-line {
-  background: var(--panel); color: var(--accent); font-weight: 650; box-shadow: inset 3px 0 var(--accent);
-}
+.agent-folder-current-icon { color: var(--accent); }
 .agent-folder-overview[aria-pressed="true"], [aria-selected="true"] > .agent-folder-line { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .agent-history-folders li:focus { outline: 0; }
 .agent-history-folders li:focus-visible > .agent-folder-line { outline: 2px solid var(--accent); outline-offset: -2px; }

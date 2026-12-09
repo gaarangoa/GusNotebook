@@ -63,7 +63,8 @@ class AgentSessionFolderTree {
       item.setAttribute('aria-selected', String(node.path === this.selected));
       item.dataset.path = node.path;
       item.title = node.path;
-      if (node.path === this.anchor) {
+      const current = node.path === this.anchor;
+      if (current) {
         item.setAttribute('aria-current', 'location');
         item.title = 'Current folder in Files · ' + node.path;
       }
@@ -92,7 +93,7 @@ class AgentSessionFolderTree {
       count.title = total + ' matching session' + (total === 1 ? '' : 's') + ' ' + range;
       item.setAttribute('aria-description', count.title);
       line.append(toggle);
-      line.insertAdjacentHTML('beforeend', icon('folder'));
+      line.insertAdjacentHTML('beforeend', current ? icon('folderOpen', 'agent-folder-current-icon') : icon('folder'));
       line.append(name, count);
       item.append(line);
       if (node.children.length && this.expanded.has(node.path)) {

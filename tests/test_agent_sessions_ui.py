@@ -164,8 +164,8 @@ else:
         assert page.evaluate('fileState.path') == str(work)
         expect(current_folder).to_have_attribute('data-path', str(work))
         expect(sibling_item).to_have_attribute('aria-selected', 'true')
-        assert current_folder.locator(':scope > .agent-folder-line').evaluate(
-            "line => getComputedStyle(line).boxShadow !== 'none'")
+        expect(current_folder.locator(':scope > .agent-folder-line > .agent-folder-current-icon')).to_be_visible()
+        expect(tree.locator('.agent-folder-current-icon')).to_have_count(1)
         dialog.get_by_role('button', name='Nearby sessions').click()
         page.locator('#agent-history-children').check()
         expect(rows).to_have_count(6)

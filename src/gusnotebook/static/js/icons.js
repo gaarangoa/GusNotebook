@@ -5,6 +5,7 @@ const ICON_PATHS = {
   more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
   plus: '<path d="M12 5v14M5 12h14"/>', close: '<path d="m6 6 12 12M18 6 6 18"/>',
   folder: '<path d="M3 6h6l2 2h10v12H3z"/>', file: '<path d="M6 3h8l4 4v14H6zM14 3v5h4"/>',
+  folderOpen: '<path d="M3 18V6a1.5 1.5 0 0 1 1.5-1.5H9l2.5 3H18A2 2 0 0 1 20 9.5"/><path fill="currentColor" d="M3 18.5 6.2 11a1.5 1.5 0 0 1 1.4-.9H21a.8.8 0 0 1 .7 1.1l-3 7a2 2 0 0 1-1.8 1.2H4.2a1.2 1.2 0 0 1-1.2-.9Z"/>',
   notebook: '<rect x="5" y="3" width="15" height="18" rx="2"/><path d="M9 3v18M3 7h4M3 12h4M3 17h4"/>',
   code: '<path d="m8 6-6 6 6 6m8-12 6 6-6 6M14 4l-4 16"/>',
   text: '<path d="M4 5h16M4 10h16M4 15h10M4 20h12"/>',

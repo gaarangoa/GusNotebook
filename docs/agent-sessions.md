@@ -2,7 +2,7 @@
 
 Use the small **Agent sessions** history button beside **Agent** and **Terminal**.
 The picker opens with saved conversations from the folder shown in **Files**,
-its parent, and its grandparent. The tree highlights the current Files folder.
+its parent, and its grandparent. An open-folder icon marks the current Files folder in the tree.
 Sessions from other folders show a folder tag. Open **History** to see a
 session’s full path.
 
