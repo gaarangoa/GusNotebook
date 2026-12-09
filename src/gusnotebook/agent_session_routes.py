@@ -1,5 +1,8 @@
 """Folder-scoped discovery and previews for saved agent conversations."""
 
+from collections import Counter
+from pathlib import Path
+
 from flask import Blueprint, current_app, jsonify, request
 
 from .agent_sessions import PAGE_SIZE, public
@@ -22,13 +25,36 @@ def catalog():
     from .app import request_session
     manager = current_app.extensions['gusnotebook'].agent_sessions
     try:
+        tree = request.args.get('tree') == '1'
+        children = request.args.get('children') == '1'
         data = manager.catalog(request.args.get('folder') or request_session().root,
-                               request.args.get('children') == '1')
+                               children or tree,
+                               levels_up=int(request.args.get('levels_up', 0)))
+        catalog_rows = data.pop('sessions')
         provider = request.args.get('provider', '')
         query = request.args.get('q', '').casefold()[:500]
-        rows = [row for row in data.pop('sessions')
+        rows = [row for row in catalog_rows
                 if (not provider or row['provider'] == provider) and
-                (not query or query in (row['title'] + ' ' + row['id'] + ' ' + row['cwd']).casefold())]
+                (not query or query in ' '.join((row['title'], row['id'], row['cwd'], row['relative_folder'])).casefold())]
+        if tree:
+            depth_value = request.args.get('depth', 'all' if children else '0')
+            depth = None if depth_value == 'all' else int(depth_value)
+            if depth is not None and depth < 0:
+                raise ValueError('Choose a nonnegative subfolder depth or all levels.')
+            counts = Counter(row['cwd'] for row in catalog_rows)
+            if 'depth' in request.args and (provider or query):
+                # Retain navigable folders even when a search has no matches there.
+                counts = dict.fromkeys(counts, 0)
+                counts.update(Counter(row['cwd'] for row in rows))
+            data['folders'] = counts
+            selected = request.args.get('in_folder')
+            if selected:
+                parent = Path(selected)
+                included = {str(path) for path in map(Path, counts) if path.is_relative_to(parent)
+                            and (depth is None or len(path.parts) - len(parent.parts) <= depth)}
+                rows = [row for row in rows if row['cwd'] in included]
+            elif not children:
+                rows = [row for row in rows if row['relative_folder'] in ('.', '..', '../..')]
         offset = max(0, int(request.args.get('offset', 0)))
         return jsonify(**data, sessions=[describe(row) for row in rows[offset:offset + PAGE_SIZE]],
                        total=len(rows), next_offset=offset + PAGE_SIZE if offset + PAGE_SIZE < len(rows) else None)

@@ -121,6 +121,85 @@ class AgentSessionRouteTests(SessionFixture):
         self.client = self.app.test_client()
         self.client.environ_base.update(HTTP_AUTHORIZATION='Bearer test', HTTP_X_SESSION_ID=self.workspace.id)
 
+    def test_folder_range_and_relative_labels(self):
+        project = self.work / 'team' / 'project'
+        project.mkdir(parents=True)
+        alias = self.root / 'alias'
+        alias.symlink_to(project, target_is_directory=True)
+        for provider, cwd in [('codex', project), ('claude', project.parent), ('codex', self.work),
+                              ('claude', project / 'notes'), ('claude', project.parent / 'other'),
+                              ('codex', self.work / 'other'), ('claude', self.root),
+                              ('claude', self.work.with_name('work-old'))]:
+            write_session(self.codex if provider == 'codex' else self.claude, provider, cwd)
+
+        def catalog(**filters):
+            return self.client.get('/api/agent-sessions', query_string={'folder': str(alias), **filters})
+
+        for filters, expected in [
+            ({}, {'.'}),
+            ({'levels_up': 1}, {'.', '..'}),
+            ({'levels_up': 2}, {'.', '..', '../..'}),
+            ({'levels_up': 0, 'children': 1}, {'.', 'notes'}),
+            ({'levels_up': 1, 'children': 1}, {'.', '..', 'notes', '../other'}),
+            ({'levels_up': 2, 'children': 1}, {'.', '..', '../..', 'notes', '../other', '../../other'}),
+            ({'levels_up': 2, 'children': 1, 'q': 'other', 'provider': 'codex'}, {'../../other'}),
+            ({'levels_up': 2, 'children': 1, 'q': '../../other'}, {'../../other'}),
+        ]:
+            with self.subTest(filters=filters):
+                response = catalog(**filters)
+                self.assertEqual(response.status_code, 200, response.json)
+                self.assertEqual({row['relative_folder'] for row in response.json['sessions']}, expected)
+        for invalid in (-1, 3, 'two'):
+            self.assertEqual(catalog(levels_up=invalid).status_code, 400)
+
+    def test_tree_counts_include_folders_beyond_first_page_and_selected_folder_filters(self):
+        sibling = self.root / 'sibling'
+        nested = sibling / 'notes'
+        for cwd in (sibling, nested, self.work, self.work):
+            write_session(self.claude, 'claude', cwd, cwd.name)
+        params = dict(folder=str(self.work), tree=1, levels_up=1)
+        def listing(**changes):
+            return self.client.get('/api/agent-sessions', query_string={**params, **changes}).json
+        with patch('gusnotebook.agent_session_routes.PAGE_SIZE', 1):
+            overview = listing()
+            self.assertEqual(overview['folders'], {str(self.work): 2, str(sibling): 1, str(nested): 1})
+            self.assertEqual(overview['total'], 2)
+            self.assertEqual(len(overview['sessions']), 1)
+            exact = listing(in_folder=str(sibling))
+            self.assertEqual(exact['total'], 1)
+            self.assertEqual(exact['sessions'][0]['cwd'], str(sibling))
+            self.assertEqual(listing(in_folder=str(sibling), children=1)['total'], 2)
+            filtered = listing(in_folder=str(sibling), q='missing')
+            self.assertEqual(filtered['total'], 0)
+            self.assertEqual(filtered['folders'], overview['folders'])
+            narrow = listing(levels_up=0, in_folder=str(sibling))
+            self.assertEqual(narrow['total'], 0)
+            self.assertEqual(narrow['folders'], {str(self.work): 2})
+
+    def test_subfolder_depth_before_pagination_and_filtered_counts(self):
+        branch = self.work / 'branch'
+        leaf = branch / 'child' / 'leaf'
+        for cwd in (branch, branch / 'child', leaf, leaf / 'notes', self.work / 'branch-other'):
+            write_session(self.codex, 'codex', cwd, 'Report')
+        write_session(self.claude, 'claude', leaf, 'Review')
+        params = dict(folder=str(self.work), in_folder=str(branch), tree=1)
+        def listing(depth, **extra):
+            return self.client.get('/api/agent-sessions', query_string={**params, 'depth': depth, **extra})
+        with patch('gusnotebook.agent_session_routes.PAGE_SIZE', 1):
+            for depth, expected in [(0, 1), (1, 2), (2, 4), ('all', 5)]:
+                with self.subTest(depth=depth):
+                    page = listing(depth).json
+                    self.assertEqual(page['total'], expected)
+                    self.assertEqual(len(page['sessions']), 1)
+                    self.assertEqual(page['next_offset'], 1 if expected > 1 else None)
+            page = listing(2, provider='claude', q='review').json
+            self.assertEqual(page['total'], 1)
+            self.assertEqual(page['folders'][str(leaf)], 1)
+            self.assertEqual(page['folders'][str(branch)], 0)
+            self.assertEqual(page['sessions'][0]['cwd'], str(leaf))
+        for invalid in (-1, 'many'):
+            self.assertEqual(listing(invalid).status_code, 400)
+
     def test_api_filters_paginates_and_never_returns_storage_paths(self):
         for n in range(103):
             write_session(self.codex, 'codex', self.work, f'Analysis {n}')

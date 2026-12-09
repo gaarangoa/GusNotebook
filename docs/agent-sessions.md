@@ -1,9 +1,26 @@
 # Agent sessions by folder
 
 Use the small **Agent sessions** history button beside **Agent** and **Terminal**.
-It lists saved conversations for the directory currently shown in **Files**.
-Choose **Include subfolders** to search beneath it, filter by agent, or search
-titles and session IDs. Click a conversation to load it in the terminal, or
+The picker opens with saved conversations from the folder shown in **Files**,
+its parent, and its grandparent. The tree highlights the current Files folder.
+Sessions from other folders show a folder tag. Open **History** to see a
+session’s full path.
+
+The **Folders** tree shows where sessions are saved within the **Look in** range.
+Select a folder to see its sessions and those in all its subfolders, including
+collapsed branches. **Subfolder depth** can narrow the list to the folder itself
+or to one, two, or three levels below it. For example, two levels includes
+sessions in both `project/run` and `project/run/results` when you select `project`.
+The count beside each folder follows that depth and your search and agent filters.
+Use the arrow keys to navigate the tree and Enter to select a folder.
+
+Choose **Nearby sessions** to return to the combined list. **Include subfolders**
+adds sessions below the outermost folder in this view.
+Use **Look in** to narrow the range to one parent or just the
+current folder. You can filter the list by agent or search by title, folder
+name, or session ID.
+
+Click a conversation to load it in its saved working directory, or
 focus its existing terminal if it is already open. Use the row's **History**
 button for a text preview. **All sessions** returns to the list; the history
 button stays available after resuming. The preview also offers **Resume in

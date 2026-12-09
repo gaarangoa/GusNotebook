@@ -348,7 +348,7 @@
       <button class="term-btn" onclick="openTerminal(null,'shell')"
               title="New terminal in the directory shown in Files"><span data-icon="terminal"></span>Terminal</button>
       <button class="term-btn" id="agent-history-button" onclick="AgentHistory.open()"
-              title="Agent sessions in the folder shown in Files" aria-label="Agent sessions in this folder"
+              title="Browse agent sessions in this folder and nearby folders" aria-label="Browse agent sessions"
               aria-haspopup="dialog" aria-controls="agent-history-back"><span data-icon="history"></span></button>
     </div>
     <div class="term-tabs" id="term-tabs"></div>
@@ -372,16 +372,37 @@
     <div class="mbody">
       <p id="agent-history-folder"></p>
       <div id="agent-history-catalog">
+        <div class="agent-history-filters agent-history-scope">
+          <label>Look in <select id="agent-history-scope"></select></label>
+          <label id="agent-history-overview-subfolders"><input id="agent-history-children" type="checkbox"><span id="agent-history-children-label">Include subfolders</span></label>
+          <label id="agent-history-branch-subfolders" hidden>Subfolder depth
+            <select id="agent-history-depth">
+              <option value="all">All levels</option>
+              <option value="0">Folder only</option>
+              <option value="1">1 level down</option>
+              <option value="2">2 levels down</option>
+              <option value="3">3 levels down</option>
+            </select>
+          </label>
+        </div>
         <div class="agent-history-filters">
-          <input id="agent-history-query" type="search" placeholder="Search titles or IDs…" aria-label="Search agent sessions">
+          <input id="agent-history-query" type="search" placeholder="Search titles, folders or IDs…" aria-label="Search agent sessions">
           <select id="agent-history-provider" aria-label="Filter by agent"><option value="">All agents</option></select>
-          <label><input id="agent-history-children" type="checkbox"> Include subfolders</label>
           <button class="tb" onclick="AgentHistory.refresh()">Refresh</button>
         </div>
-        <p class="agent-history-help">Saved conversations on this workspace’s computer. Supports Claude and Codex, including sessions started outside GusNotebook.</p>
-        <div id="agent-history-status" role="status"></div>
-        <div id="agent-history-list"></div>
-        <button class="tb" id="agent-history-more" hidden onclick="AgentHistory.more()">More sessions</button>
+        <div class="agent-history-browser">
+          <nav class="agent-history-folders" aria-label="Session folders">
+            <h3>Folders</h3>
+            <button type="button" id="agent-history-overview" class="agent-folder-overview" aria-pressed="true"><span data-icon="history"></span>Nearby sessions</button>
+            <ul id="agent-history-tree" role="tree" aria-label="Folders with agent sessions"></ul>
+          </nav>
+          <section class="agent-history-results" aria-labelledby="agent-history-list-title">
+            <h3 id="agent-history-list-title">Nearby sessions</h3>
+            <div id="agent-history-status" role="status"></div>
+            <div id="agent-history-list"></div>
+            <button class="tb" id="agent-history-more" hidden onclick="AgentHistory.more()">More sessions</button>
+          </section>
+        </div>
       </div>
       <div id="agent-history-detail" hidden>
         <div class="agent-history-detail-tools"><button class="tb" onclick="AgentHistory.back()">← All sessions</button>
@@ -814,6 +835,7 @@ results = pd.read_csv(<span class="sample-string">"data.csv"</span>)</pre><p>Rea
 <script src="{{ BASE_URL }}/static/js/panels.js"></script>
 <script src="{{ BASE_URL }}/static/js/terminal-clipboard.js"></script>
 <script src="{{ BASE_URL }}/static/js/terminals.js"></script>
+<script src="{{ BASE_URL }}/static/js/agent-session-folders.js"></script>
 <script src="{{ BASE_URL }}/static/js/agent-sessions.js"></script>
 <script src="{{ BASE_URL }}/static/js/history.js"></script>
 <script src="{{ BASE_URL }}/static/js/environments.js"></script>

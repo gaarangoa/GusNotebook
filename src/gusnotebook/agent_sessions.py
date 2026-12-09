@@ -284,10 +284,13 @@ class AgentSessions:
             self.bindings[key] = project
             atomic_write(self.state, json.dumps(self.bindings), mode=0o600)
 
-    def catalog(self, folder, children=False):
+    def catalog(self, folder, children=False, levels_up=0):
         folder = Path(folder).expanduser().resolve()
         if not folder.is_dir():
             raise ValueError('Choose an existing folder in Files.')
+        if levels_up not in (0, 1, 2):
+            raise ValueError('Choose a folder range between 0 and 2 levels up.')
+        folders = (folder, folder.parent, folder.parent.parent)[:levels_up + 1]
         rows, truncated = {}, False
         providers = []
         for provider in self.providers:
@@ -297,11 +300,11 @@ class AgentSessions:
             truncated |= limited
             for row in items:
                 cwd = Path(row['cwd'])
-                if cwd != folder and not (children and cwd.is_relative_to(folder)):
+                if cwd not in folders and not (children and cwd.is_relative_to(folders[-1])):
                     continue
                 key = provider.name + ':' + row['id']
                 rows[key] = {**row, 'available': available, 'manageable': available or provider.name == 'claude',
-                             'project': self.bindings.get(key)}
+                             'project': self.bindings.get(key), 'relative_folder': os.path.relpath(cwd, folder)}
         return dict(folder=str(folder), sessions=sorted(rows.values(), key=lambda r: r['updated'], reverse=True),
                     providers=providers, truncated=truncated)
 

@@ -34,13 +34,14 @@ async function browse(path) {
     return false;
   }
   if (serial !== browseSerial || sessionAtStart !== currentSession) return false;
+  const previousPath = fileState.path;
   Object.assign(fileState, {
     path: data.path, home: data.home, parent: data.parent,
     entries: data.entries,        // used to suggest an untaken new-file name
   });
   renderCrumbs(data.path);
   renderFileList(data.entries);
-  rememberRoot(data.path);
+  rememberRoot(data.path, previousPath);
   return true;
 }
 
@@ -49,11 +50,13 @@ async function browse(path) {
  * every navigation, so it's debounced and skips no-ops. */
 const rootTimers = new Map();
 
-function rememberRoot(path) {
+function rememberRoot(path, previousPath) {
   if (!currentSession || !path) return;
   const sid = currentSession;
   const s = sessionList.find(x => x.id === sid);
-  if (s && s.root === path) return;
+  // Opening a terminal can refresh sessionList while a folder save is pending.
+  // A navigation must still supersede that save even if the cached root matches.
+  if ((!previousPath || previousPath === path) && s && s.root === path && !rootTimers.has(sid)) return;
   if (s) s.root = path;                  // locally, so the check above settles
   clearTimeout(rootTimers.get(sid));
   rootTimers.set(sid, setTimeout(() => {
