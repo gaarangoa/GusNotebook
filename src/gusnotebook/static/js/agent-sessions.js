@@ -8,11 +8,13 @@ window.AgentHistory = (() => {
   const providerName = row => row.provider === 'codex' ? 'Codex' : row.provider === 'claude' ? 'Claude' : row.provider;
   const folderName = path => path.slice(path.lastIndexOf('/') + 1) || '/';
   let activeFolder = null;
+  let chosenDepth = null;
+  const folderDepth = path => chosenDepth ?? (path === folder ? '0' : 'all');
   const tree = el('tree') && new AgentSessionFolderTree(el('tree'), selectFolder);
 
   function selectFolder(path) {
     activeFolder = path;
-    refresh();
+    return refresh();
   }
 
   function selectRange() {
@@ -31,18 +33,17 @@ window.AgentHistory = (() => {
       if (path === '/') break;
       path = path.slice(0, path.lastIndexOf('/')) || '/';
     }
-    scope.selectedIndex = scope.length - 1;
+    scope.add(new Option('Whole machine', 'machine'), 0);
     el('children').checked = false;
-    el('depth').value = 'all';
   }
 
-  function folderTag(row) {
+  function folderTag(row, wholeMachine) {
     const tag = document.createElement('span');
     tag.className = 'agent-history-folder-tag';
     tag.title = row.cwd;
     tag.innerHTML = icon('folder');
     const labels = {'..': '1 level up', '../..': '2 levels up'};
-    const relative = row.relative_folder;
+    const relative = wholeMachine ? row.cwd : row.relative_folder;
     const label = Object.hasOwn(labels, relative) ? labels[relative] : '';
     tag.append(label ? label + ' · ' + folderName(row.cwd) : relative);
     return tag;
@@ -88,13 +89,15 @@ window.AgentHistory = (() => {
     if (!fileState.path) { flash('Choose a folder in Files first.'); return; }
     opener = document.activeElement;
     if (folder !== fileState.path) {
-      activeFolder = null;
       el('tree')?.replaceChildren();
       el('query').value = '';
       el('provider').value = '';
       resetScope(fileState.path);
     }
     folder = fileState.path;
+    activeFolder = folder;
+    chosenDepth = null;
+    el('scope').value = 'machine';
     workspace = currentSession;
     el('back').classList.add('on');
     syncModals();
@@ -214,29 +217,38 @@ window.AgentHistory = (() => {
     clearTimeout(timer);
     const request = ++serial;
     const scope = el('scope');
-    const outerFolder = scope.selectedOptions[0].title;
-    el('overview-subfolders').hidden = !!activeFolder;
+    const wholeMachine = scope.value === 'machine';
+    const outerFolder = wholeMachine ? '/' : scope.selectedOptions[0].title;
+    const overviewLabel = wholeMachine ? 'All sessions' : 'Nearby sessions';
+    el('overview-subfolders').hidden = wholeMachine || !!activeFolder;
     el('branch-subfolders').hidden = !activeFolder;
     el('children-label').textContent = 'Include subfolders of ' + folderName(outerFolder);
     el('children-label').title = outerFolder;
-    const depth = el('depth').value;
+    const depth = folderDepth(activeFolder);
+    el('depth').value = depth;
     if (tree) {
       el('overview').setAttribute('aria-pressed', String(!activeFolder));
-      el('list-title').textContent = activeFolder ? folderName(activeFolder) : 'Nearby sessions';
-      el('list-title').title = activeFolder || folder;
+      el('overview').innerHTML = icon('history') + overviewLabel;
+      el('list-title').textContent = activeFolder ? folderName(activeFolder) : overviewLabel;
+      el('list-title').title = activeFolder || outerFolder;
     }
     error('');
     el('status').textContent = 'Loading agent sessions…';
     el('more').hidden = true;
     if (!append) el('list').replaceChildren();
-    const query = new URLSearchParams({folder, provider: el('provider').value, q: el('query').value,
-      levels_up: scope.value, children: el('children').checked ? '1' : '0', depth, offset: append && next !== null ? next : 0});
+    const query = new URLSearchParams({
+      folder: wholeMachine ? '/' : folder, levels_up: wholeMachine ? '0' : scope.value,
+      children: wholeMachine || el('children').checked ? '1' : '0', depth,
+      provider: el('provider').value, q: el('query').value, offset: append && next !== null ? next : 0,
+    });
     if (tree) query.set('tree', '1');
     if (activeFolder) query.set('in_folder', activeFolder);
     try {
       const data = await api('/api/agent-sessions?' + query);
       if (request !== serial || !isOpen() || workspace !== currentSession) return;
-      if (tree && !append) tree.update(outerFolder, folder, data.folders, activeFolder, depth);
+      if (tree && !append && !tree.update(outerFolder, folder, data.folders, activeFolder, folderDepth, wholeMachine)) {
+        return selectFolder(null);
+      }
       const selected = el('provider').value;
       el('provider').replaceChildren(new Option('All agents', ''), ...data.providers.map(p => new Option(p.name, p.id)));
       el('provider').value = selected;
@@ -252,7 +264,7 @@ window.AgentHistory = (() => {
         meta.textContent = `${providerName(row)} · ${date(row.updated)}${row.project ? ' · Project context' : ''}${row.running ? ' · Open in terminal' : ''}`;
         const context = document.createElement('span');
         context.className = 'agent-history-row-meta';
-        if (row.relative_folder !== '.') context.append(folderTag(row));
+        if (row.cwd !== folder) context.append(folderTag(row, wholeMachine));
         context.append(meta);
         view.append(title, context);
         configure(view, !row.available, row.available ? 'Open this session in the terminal' : `${providerName(row)} CLI is not installed on this computer`, () => resume(row));
@@ -277,7 +289,11 @@ window.AgentHistory = (() => {
         item.append(view, actions);
         el('list').append(item);
       }
-      if (!data.total) el('list').textContent = 'No matching sessions. Try another folder range or change your filters.';
+      if (!data.total) {
+        el('list').textContent = wholeMachine && activeFolder === folder && depth === '0' && !query.get('q') && !query.get('provider')
+          ? 'No saved sessions in this folder. Choose All sessions to browse the machine.'
+          : 'No matching sessions. Try another folder range or change your filters.';
+      }
       next = data.next_offset;
       el('more').hidden = next === null;
     } catch (err) {
@@ -290,7 +306,7 @@ window.AgentHistory = (() => {
   if (tree) el('overview').onclick = () => selectFolder(null);
   el('scope').onchange = selectRange;
   el('children').onchange = () => refresh();
-  el('depth').onchange = () => refresh();
+  el('depth').onchange = () => { chosenDepth = el('depth').value; refresh(); };
   function changed(change) {
     updateTermLabels(change);
     if (busy || !isOpen()) return;

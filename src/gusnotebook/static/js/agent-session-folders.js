@@ -18,12 +18,12 @@ class AgentSessionFolderTree {
     });
   }
 
-  update(root, anchor, counts, selected, depth) {
+  update(root, anchor, counts, selected, folderDepth, wholeMachine) {
     const hadFocus = this.tree.contains(document.activeElement);
     const nodes = new Map();
     function add(path) {
       if (nodes.has(path)) return nodes.get(path);
-      const node = {path, name: path.slice(path.lastIndexOf('/') + 1) || '/', children: [], total: 0};
+      const node = {path, name: path.slice(path.lastIndexOf('/') + 1) || '/', children: [], total: 0, depth: folderDepth(path)};
       nodes.set(path, node);
       if (path !== root && path !== '/') {
         node.parent = add(path.slice(0, path.lastIndexOf('/')) || '/');
@@ -31,13 +31,14 @@ class AgentSessionFolderTree {
       }
       return node;
     }
-    add(anchor);
-    if (selected) add(selected);
-    const maxDepth = depth === 'all' ? Infinity : Number(depth);
+    if (!wholeMachine) {
+      add(anchor);
+      if (selected) add(selected);
+    }
     for (const [path, count] of Object.entries(counts)) {
       let node = add(path);
-      for (let distance = 0; node && distance <= maxDepth; distance++) {
-        node.total += count;
+      for (let distance = 0; node; distance++) {
+        if (node.depth === 'all' || distance <= Number(node.depth)) node.total += count;
         node = node.parent;
       }
     }
@@ -49,9 +50,10 @@ class AgentSessionFolderTree {
     this.root = root;
     this.anchor = anchor;
     this.selected = selected;
-    this.depth = depth;
     this.nodes = nodes;
-    this.render(hadFocus);
+    if (nodes.size) this.render(hadFocus);
+    else this.tree.replaceChildren();
+    return !selected || selected === anchor || nodes.has(selected);
   }
 
   render(restoreFocus) {
@@ -88,8 +90,8 @@ class AgentSessionFolderTree {
       count.className = 'agent-folder-count';
       const total = node.total;
       count.textContent = total;
-      const range = this.depth === 'all' ? 'including all subfolders' :
-        this.depth === '0' ? 'directly in this folder' : 'up to ' + this.depth + (this.depth === '1' ? ' level' : ' levels') + ' down';
+      const range = node.depth === 'all' ? 'including all subfolders' :
+        node.depth === '0' ? 'directly in this folder' : 'up to ' + node.depth + (node.depth === '1' ? ' level' : ' levels') + ' down';
       count.title = total + ' matching session' + (total === 1 ? '' : 's') + ' ' + range;
       item.setAttribute('aria-description', count.title);
       line.append(toggle);

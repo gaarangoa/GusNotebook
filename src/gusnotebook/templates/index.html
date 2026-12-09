@@ -393,11 +393,11 @@
         <div class="agent-history-browser">
           <nav class="agent-history-folders" aria-label="Session folders">
             <h3>Folders</h3>
-            <button type="button" id="agent-history-overview" class="agent-folder-overview" aria-pressed="true"><span data-icon="history"></span>Nearby sessions</button>
+            <button type="button" id="agent-history-overview" class="agent-folder-overview" aria-pressed="false"><span data-icon="history"></span>All sessions</button>
             <ul id="agent-history-tree" role="tree" aria-label="Folders with agent sessions"></ul>
           </nav>
           <section class="agent-history-results" aria-labelledby="agent-history-list-title">
-            <h3 id="agent-history-list-title">Nearby sessions</h3>
+            <h3 id="agent-history-list-title"></h3>
             <div id="agent-history-status" role="status"></div>
             <div id="agent-history-list"></div>
             <button class="tb" id="agent-history-more" hidden onclick="AgentHistory.more()">More sessions</button>

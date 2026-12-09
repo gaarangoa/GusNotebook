@@ -20,7 +20,7 @@ Runs on **macOS and Linux (including WSL)**, locally or on a remote computer.
 Agent CLIs are optional; install and sign in to them where the workspace runs.
 Use the **Agent sessions** history button beside **Agent** and **Terminal** to
 find, preview, rename, resume, or delete saved Claude/Codex conversations in the
-folder shown in Files and up to two parent folders. [Folder session history](docs/agent-sessions.md).
+current folder, nearby folders, or across the whole machine. [Folder session history](docs/agent-sessions.md).
 
 ## Install with uv
 
