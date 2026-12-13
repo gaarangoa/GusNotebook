@@ -261,13 +261,21 @@ def cmd_export_output(args):
 def cmd_set(args):
     # undoable: this replaces source the user may have written by hand, so the
     # old version goes on the cell's undo stack and the ↶ appears in the browser.
-    cell = call(f"/api/cells/{args.cell_id}", "PATCH",
-                {"source": read_source(args.source), "undoable": True})
+    change = {"source": read_source(args.source), "undoable": True}
+    if args.code:
+        change["cell_type"] = "code"
+    cell = call(f"/api/cells/{args.cell_id}", "PATCH", change)
     if "error" in cell:
         sys.exit(cell["error"])
     print(f"updated {args.cell_id}")
     if args.run and cell.get("cell_type") == "code":
         show_outputs(call(f"/api/cells/{args.cell_id}/run", "POST", {}).get("outputs"))
+
+
+def cmd_prompt_context(args):
+    """Report the provider's hook payload and print this turn's skills."""
+    response = call("/api/prompt", "POST", json.load(sys.stdin), timeout=2)
+    sys.stdout.write(response.get("skill_context", ""))
 
 
 def cmd_here(args):
@@ -538,8 +546,13 @@ def main():
     s = sub.add_parser("set", help="replace a cell's source")
     s.add_argument("cell_id")
     s.add_argument("source", help='new source, or "-" for stdin')
+    s.add_argument("--code", action="store_true", help="convert the target cell to runnable Python")
     s.add_argument("--run", action="store_true")
     s.set_defaults(fn=cmd_set)
+
+    sub.add_parser(
+        "prompt-context", help="read agent hook JSON from stdin and return selected skills"
+    ).set_defaults(fn=cmd_prompt_context)
 
     h = sub.add_parser(
         "here", help="the current cell or selected HTML/SVG region: read or replace")

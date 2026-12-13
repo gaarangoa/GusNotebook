@@ -618,6 +618,7 @@ async function regenerate(id) {
 }
 
 function visAgentPrompt(cell, promptText) {
+  const notebook = "'" + active.replaceAll("'", "'\\''") + "'";
   return `Turn this GusNotebook Vis request into a normal runnable Python code cell.
 
 Notebook: ${active}
@@ -626,49 +627,16 @@ Cell id to replace: ${cell.id}
 User visualization request:
 ${promptText}
 
-Required behavior:
-- Treat the Vis cell as a code cell with an additional visualization prompt.
-- Generate one compact Python code cell. It should contain any Python prep
-  needed, then an IPython HTML(...) display call that renders the D3 figure.
-- Replace cell ${cell.id} itself. Do not create a new cell, scratch file, or
-  alternate attempt.
-- Use this exact workflow once:
+Write one compact Python cell that prepares the data and displays the requested
+visualization. Use relevant notebook variables or files when the request refers
+to them. Replace cell ${cell.id} itself, preserving its undo history and prompt.
+Do not create a new cell, scratch file, or alternate attempt.
 
-cat <<'PY' | gusnb set ${cell.id} - --run
+cat <<'PY' | gusnb -n ${notebook} set ${cell.id} - --code --run
 # generated Python visualization code here
 PY
 
-- After replacement, the cell must behave like any other normal Python code cell.
-- The code must produce rich text/html output, normally with:
-
-from IPython.display import HTML
-HTML(r'''...''')
-
-- Prefer D3 v7 for custom interactive charts when appropriate.
-- Keep visualizations static on initial render: do not use D3 transitions,
-  delayed reveals, animated loading effects, CSS animations, or timed entrance
-  effects unless the user explicitly asks for animation.
-- Do not write .transition(), .duration(), .delay(), requestAnimationFrame,
-  setInterval, or setTimeout for visual effects. Set all SVG attributes,
-  styles, and text directly to their final values.
-- Do not initialize marks to temporary animated states such as bar height 0,
-  radius 0, opacity 0, or off-canvas positions. Create bars, points, paths,
-  labels, and axes directly in their final visible state.
-- Size charts for slide/readout embedding from the start. For a full-width
-  single plot, use margins close to {top: 40, right: 160, bottom: 50, left: 60}
-  with plot area width 520 and height 340, keeping the total SVG under about
-  700 by 430. For two side-by-side plots, use plot area width 440 and height
-  320, keeping each total under about 600 by 400.
-- Put the generated chart inside a root element with class "viz-root", and
-  include local CSS in the HTML output so .viz-root has background:none,
-  margin:0, and padding:0.
-- Use a unique root element id in the HTML.
-- Keep all JavaScript scoped inside an IIFE.
-- Make the visualization responsive to the output width.
-- If the prompt refers to notebook data, use the obvious nearby variables/files.
-  Otherwise generate the requested visualization directly.
-- Verify only: same cell id exists, cell is normal code, rendered output exists.
-- The command above automatically preserves undo metadata and the agent prompt in GusNotebook.`;
+Verify that the same cell id is a normal code cell with rendered output.`;
 }
 
 async function generateVisCell(id) {

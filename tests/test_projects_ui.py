@@ -14,8 +14,7 @@ import time
 
 from playwright.sync_api import expect, sync_playwright
 from ui_server import authenticate_browser, launch_browser, rerun_isolated
-from gusnotebook.plotting import D3_EXAMPLE
-from gusnotebook.skills import code_of
+from gusnotebook.skills import BUNDLED_DIR, code_of
 from gusnotebook.terminals import FOCUS_CONTEXT, FOCUS_HOOK
 
 
@@ -97,7 +96,7 @@ def main():
         project = finish('prepare')
         root = Path(project['path'])
         notebook_path = root / 'code/notebooks/analysis.ipynb'
-        code = code_of(D3_EXAMPLE).replace(
+        code = code_of((BUNDLED_DIR / 'd3-visualization/SKILL.md').read_text()).replace(
             'data = [{"label": "A", "value": 18}, {"label": "B", "value": 32}, {"label": "C", "value": 24}]',
             'import random\nrng = random.Random(7)\n# Explicitly requested synthetic example.\n'
             'data = [{"label": label, "value": rng.randint(10, 40)} for label in ["A", "B", "C"]]')
@@ -304,7 +303,9 @@ def main():
             assert result.returncode == 0, result.stderr
             output = json.loads(result.stdout)['hookSpecificOutput']
             assert output['hookEventName'] == 'UserPromptSubmit'
-            assert ('html-slide-deck' in output['additionalContext']) == expected
+            assert 'html-slide-deck' in output['additionalContext']
+            assert 'D3 notebook figures' in output['additionalContext']
+            assert ('project-notebooks' in output['additionalContext']) == expected
             assert ('Git paths relative' in output['additionalContext']) == expected
 
         # A request from an ordinary notebook is never pasted into another

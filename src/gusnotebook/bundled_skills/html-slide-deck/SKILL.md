@@ -5,11 +5,10 @@ description: Create or extend HTML research slide decks using GusNotebook's scie
 
 # HTML slide decks
 
-Use [assets/deck.html](assets/deck.html) for a new HTML presentation. Its design
-comes from the user's `model-architecture.html`: white slides on a light gray
-canvas, blue section labels, bold headings, compact cards, colored workflow
-lanes, restrained tables, and a subtle footer. The asset contains reusable
-layouts, not scientific findings. Read its CSS and markup before adapting it.
+Use [assets/deck.html](assets/deck.html) for a new HTML presentation. It uses white slides
+on a light gray canvas, blue section labels, bold headings, compact cards,
+colored workflow lanes, restrained tables, and a subtle footer. The example
+layouts contain placeholders. Read its CSS and markup before adapting it.
 
 ## Design and content
 
@@ -28,9 +27,8 @@ layouts, not scientific findings. Read its CSS and markup before adapting it.
 - Write titles that express the slide's main point. Replace sample labels and
   empty slots with the user's content. Do not copy model names, measurements,
   dates, or findings from the original reference, or invent results to fill space.
-- Use inline SVG or HTML for explanatory diagrams. Use responsive D3 outputs
-  for computed figures unless the user asks for another library. Keep diagrams
-  and tables editable rather than flattening the slide into an image.
+- Use inline SVG or HTML for explanatory diagrams. Keep diagrams
+  and tables editable and make computed figures responsive.
 
 ## Notebook-backed content
 
@@ -38,16 +36,9 @@ When working in a linked GusNotebook project, read `gusnb project context` for
 the report, notebook, approved data, and uv environment. New project reports
 already use this template. Read the report and its revision before editing.
 
-Follow the project's notebook/module policy. Continue the same scientific
-question in its notebook; use a descriptive notebook for a separate analysis.
-When changing an existing figure, follow its producing notebook and cell rather
-than defaulting to analysis.ipynb. Reusable transformations, calculations and
-model components belong in code/src/project_analysis/ and are called from
-notebook cells. Keep input paths, parameters, module links/calls, explanations,
-results and the complete figure-specific D3/HTML rendering code in the notebook.
-Do not duplicate shared module implementations in cells. After changing a module,
-reload it and rerun affected cells before exporting; preserve the module versions
-with the notebooks in Git. Update the analysis index in code/README.md.
+When changing a computed figure, find the producing notebook and cell from
+the figure's provenance. Keep inputs, parameters, explanations, results and
+figure code in the notebook. Rerun affected cells before exporting.
 
 Execute the chosen notebook in the project's uv environment, then export its
 producing cell with:

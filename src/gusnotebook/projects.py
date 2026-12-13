@@ -311,10 +311,7 @@ class ProjectManager:
             write_file(root / "code/README.md", "# " + name + "\n\n"
                        "## Analysis index\n\n"
                        "- [analysis.ipynb](notebooks/analysis.ipynb): starting notebook for the first scientific question.\n\n"
-                       "Continue the same question in its notebook; create a descriptive notebook in notebooks/ for a separate analysis.\n"
-                       "Record each notebook's purpose and reusable module links here. Keep inputs, parameters, calls, explanations and results in the notebook.\n"
-                       "Put reusable transformations, calculations and model components in src/project_analysis/ and import them from notebook cells.\n"
-                       "Keep figure-specific D3 code visible in the notebook and embed executed outputs into ../results/reports/deck.html.\n"
+                       "Reusable Python modules live in src/project_analysis/. The linked report is ../results/reports/deck.html.\n"
                        "Use Git for code and notebook history. Tests, data, environments and reports are ignored.\n"
                        "From this code directory, prepare the same uv environment:\n\n"
                        "```sh\nUV_PROJECT_ENVIRONMENT=../data/environment/.venv uv sync --locked --no-install-project\n```\n")

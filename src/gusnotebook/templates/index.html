@@ -84,10 +84,18 @@
     <section class="sidebar-pane" id="skills" aria-labelledby="sidebar-skills" hidden>
       <div class="strip-head">
         <span class="grow">Skills</span>
-        <button class="strip-new" onclick="newSkill(event)"
-                title="New skill">New</button>
+        <button class="strip-new" onclick="newSkill()" title="New skill">
+          <span data-icon="plus"></span>New skill
+        </button>
       </div>
+      <div id="skill-help">All skills start on. Changes save automatically for this session and apply to the next prompt.</div>
       <div class="skill-list" id="skill-list"></div>
+      <details class="skill-context">
+        <summary>What stays automatic?</summary>
+        Agents receive the focused cell or document selection and your workspace
+        and session instructions. Linked projects also supply paths, data access
+        rules, the environment, source tracking and Git exclusions.
+      </details>
     </section>
 
     <section class="sidebar-pane" id="git-pane" aria-labelledby="sidebar-git" hidden>
@@ -703,10 +711,7 @@ results = pd.read_csv(<span class="sample-string">"data.csv"</span>)</pre><p>Rea
   </div>
 </div>
 
-<!-- ---------- Skill editor ----------
-     One markdown file, edited as three fields. The body holds both the note and
-     the code because that pairing is the point: a snippet without "when not to
-     use this" is what makes copy-paste scripting go wrong. -->
+<!-- ---------- Skill editor ---------- -->
 <div class="modal-back" id="skill-back" onclick="if (event.target === this) closeSkill()">
   <div class="modal">
     <div class="mhead">
@@ -721,8 +726,8 @@ results = pd.read_csv(<span class="sample-string">"data.csv"</span>)</pre><p>Rea
         <!-- The name *is* the /command, so spaces and capitals become dashes.
              Shown as you type rather than silently rewritten on save. -->
         <div class="fhelp">
-          Claude answers to <code id="skill-id-preview">/name</code>. Renaming
-          changes it, and moves the file.
+          Claude command <code id="skill-id-preview">/name</code>. Renaming a skill
+          updates it in every session.
         </div>
       </div>
 
@@ -730,23 +735,25 @@ results = pd.read_csv(<span class="sample-string">"data.csv"</span>)</pre><p>Rea
         <label for="skill-desc">When to use it</label>
         <input type="text" id="skill-desc" spellcheck="false"
                placeholder="Load a messy CSV without dtype surprises.">
-        <div class="fhelp">
-          One line. This is how Claude decides whether the skill is relevant, so
-          say the situation it's for, not what the code does.
-        </div>
+      </div>
+
+      <div class="field">
+        <label for="skill-scope">Include when checked</label>
+        <select id="skill-scope">
+          <option value="agents">Claude and Codex</option>
+          <option value="agents-inline">Claude, Codex and inline AI</option>
+          <option value="project">Claude and Codex in linked projects only</option>
+        </select>
       </div>
 
       <div class="field" style="margin-bottom:0">
-        <label for="skill-body">Practice and code</label>
+        <label for="skill-body">Instructions and optional code</label>
         <textarea id="skill-body" spellcheck="false"
                   style="min-height:230px;font-family:var(--mono);font-size:var(--editor-size)"
                   placeholder="Use when …&#10;Not for … — do X instead.&#10;&#10;```python&#10;import pandas as pd&#10;df = pd.read_csv(path, dtype=str)&#10;```"></textarea>
         <div class="fhelp">
-          Markdown. The <b>first</b> fenced block is what clicking the skill puts
-          in a cell — later blocks are for counter-examples, so keep the good
-          version first. Say when <i>not</i> to use it too; that's the part a
-          bare snippet can't carry. Keep it to a snippet: anything needing its
-          own install belongs in an importable module, not pasted into a cell.
+          To add the first Python block to a notebook, right-click the skill
+          and choose <b>Insert code</b>.
         </div>
       </div>
     </div>

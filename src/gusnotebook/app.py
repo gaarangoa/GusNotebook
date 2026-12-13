@@ -920,6 +920,15 @@ def api_update_session(sid):
     body = request.get_json(silent=True) or {}
     try:
         previous_preferences = agent_preferences(store.get(sid))
+        if "skill" in body:
+            change = body["skill"]
+            if (not isinstance(change, dict) or not isinstance(change.get("enabled"), bool)
+                    or not isinstance(change.get("id"), str) or not change["id"]):
+                raise ValueError("Specify a skill id and whether it is enabled")
+            key = change["id"]
+            if change["enabled"]:
+                skills_mod.get(key)  # Only enable an existing, readable skill.
+            store.set_skill_enabled(sid, key, change["enabled"])
         if "name" in body:
             store.rename(sid, body["name"])
         if "root" in body:
@@ -945,7 +954,7 @@ def api_update_session(sid):
                         texts.get(Path(p))
                 except (OSError, ValueError):
                     store.drop_tab(p, sid)
-    except ValueError as e:
+    except (ValueError, OSError) as e:
         return jsonify({"error": str(e)}), 400
     next_preferences = agent_preferences(store.get(sid))
     if previous_preferences != next_preferences:
@@ -1552,43 +1561,46 @@ def api_replace_markup_selection():
 def api_set_prompt():
     """An agent terminal reporting what the user just asked for.
 
-    Posted by the same `UserPromptSubmit` hook that injects the focused cell — it
-    already reads the payload, and the `prompt` field is in it. Fire-and-forget
-    and never fatal: a prompt has to go through whether or not this lands.
+    Return live skill context to the submitting hook. Keep skill contents
+    separate from the user's words in request history and cell captions.
     """
     body = request.get_json(silent=True) or {}
     if not isinstance(body.get("prompt", ""), str):
         return jsonify(error="prompt must be text"), 400
-    session = request_session()
+    # A stale hook must never pick up another workspace's skills or history
+    # via the browser's fallback to the last-used session.
+    sid = request.headers.get("X-Session-Id")
+    session = store.get(sid) if sid else store.current()
+    if not session:
+        return jsonify(error="No such session"), 400
     terminal = request.headers.get("X-Terminal-Id", "cli")
     running = terms.get(terminal)
-    if running and (not running.workspace or (session and running.workspace == session.id)):
+    if running and running.workspace and running.workspace != session.id:
+        return jsonify(error="Terminal belongs to another session"), 400
+    if running:
         from .project_routes import sync_terminal_project
         sync_terminal_project(running, body.get("cwd"))
     native_id = body.get("session_id") or body.get("thread_id")
     from .agent_sessions import valid_id
-    if (running and running.kind in {"claude", "codex"} and valid_id(native_id) and
-            (not running.workspace or (session and running.workspace == session.id))):
+    if running and running.kind in {"claude", "codex"} and valid_id(native_id):
         try:
             runtime().agent_sessions.remember(running.kind, native_id, running.project)
             running.agent_session = native_id
         except OSError:
             current_app.logger.warning("Could not save agent session association")
     context = {"actor": running.kind.title() if running else "Agent", "terminal": terminal,
-               "session": session.id if session else "default", "request_id": uuid.uuid4().hex,
+               "session": session.id, "request_id": uuid.uuid4().hex,
                "preferences": getattr(running, "audit_preferences", agent_preferences(session)),
                "preferences_source": "Terminal launch" if running else "Settings when request was received"}
-    set_prompt_text(body.get("prompt"), request_session_id(), context)
+    set_prompt_text(body.get("prompt"), session.id, context)
     if running and getattr(running, "project", None):
         if body.get("prompt"):
             runtime().projects.record_agent_event(running.project, "user_message", body["prompt"], **context)
-        return jsonify({"status": "ok"})
-    if session and body.get("prompt"):
-        runtime().history.begin(session.id, request.headers.get("X-Terminal-Id", "cli"),
-                                body["prompt"], session.tabs)
-    if body.get("prompt"):
+    elif body.get("prompt"):
+        runtime().history.begin(session.id, terminal, body["prompt"], session.tabs)
         record_focused_history("request", context={**context, "prompt": body["prompt"]})
-    return jsonify({"status": "ok"})
+    scopes = skills_mod.SCOPES if getattr(running, "project", None) else skills_mod.AGENT_SCOPES
+    return jsonify(status="ok", skill_context=skills_mod.prompt_context(session.enabled_skills, scopes=scopes))
 
 
 @routes.route("/api/history")
@@ -2364,35 +2376,45 @@ def api_save_settings():
     return jsonify(llm.settings_view())
 
 
-# --- Skills: snippets and practices, for Claude and for the notebook ---
+# --- Skills: instructions for agents and optional notebook snippets ---
 
 @routes.route("/api/skills")
 def api_skills():
     """Every skill, with its code extracted for the picker."""
+    # Discover skills added on disk outside the editor, too.
+    if store.sync_skills(skills_mod.skill_ids()):
+        bus.publish("sessions_changed")
     return jsonify({"skills": skills_mod.all_skills(),
                     "dir": str(skills_mod.SKILLS_DIR)})
 
 
 @routes.route("/api/skills", methods=["POST"])
 def api_save_skill():
-    """Create a skill, or update the one named by `id`.
-
-    Takes effect for Claude on the *next* session: a plugin's skills are read at
-    startup, so a terminal already running won't see a skill added just now.
-    """
+    """Create or edit a shared skill, preserving selections across renames."""
     body = request.get_json(silent=True) or {}
+    old = body.get("id")
     try:
         s = skills_mod.save(body.get("name"), body.get("description"),
-                            body.get("body"), sid=body.get("id"))
+                            body.get("body"), sid=old, scope=body.get("scope"))
     except (ValueError, OSError) as e:
         return jsonify({"error": str(e)}), 400
+    if not old:
+        store.sync_skills(skills_mod.skill_ids())
+        bus.publish("sessions_changed")
+    elif old != s["id"] and store.replace_skill(old, s["id"]):
+        bus.publish("sessions_changed")
     bus.publish("skills_changed", skill=s["id"])
     return jsonify(s)
 
 
 @routes.route("/api/skills/<sid>", methods=["DELETE"])
 def api_delete_skill(sid):
-    gone = skills_mod.delete(sid)
+    try:
+        gone = skills_mod.delete(sid)
+    except (ValueError, OSError) as e:
+        return jsonify(error=str(e)), 400
+    if store.replace_skill(sid):
+        bus.publish("sessions_changed")
     bus.publish("skills_changed", skill=sid)
     return jsonify({"status": "ok", "deleted": gone})
 
@@ -2449,8 +2471,8 @@ def api_cell_ai(cell_id):
             names = None
 
     try:
-        result = llm.generate(prompt, context=_ai_context(nb, idx),
-                              variables=names or None)
+        result = llm.generate(prompt, context=_ai_context(nb, idx), variables=names or None,
+                              skill_context=skills_mod.inline_context(request_session().enabled_skills))
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     except Exception as e:
@@ -2540,7 +2562,9 @@ def create_app(config=None):
         except notebook_mod.NotebookReadError as exc:
             application.logger.error("%s", exc)
         state.store.ensure_default("Main", str(paths.work_dir()), [str(state.notebook_path)])
-        skills_mod.install_starters()
+        state.store.sync_skills(skills_mod.skill_ids())
+        skills_mod.install_starters(state.store)
+        state.store.sync_skills(skills_mod.skill_ids())
         restore_session_state()
         if application.config["START_WATCHERS"]:
             state.start()

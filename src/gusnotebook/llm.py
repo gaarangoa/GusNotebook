@@ -76,20 +76,9 @@ KEY_MASK = "••••••••"
 
 SYSTEM_PROMPT = """You write Python for one cell of a Jupyter notebook.
 
-Return ONLY the code — no prose, no explanation, no markdown fences. Comments
-inside the code are fine and welcome where the intent isn't obvious.
-
-Rules:
-- The cell runs in a live kernel where earlier cells have already executed, so
-  reuse the variables, imports, and DataFrames they defined instead of
-  re-creating them.
-- Import anything you newly need at the top of the cell.
-- End with the expression whose value should be displayed, the way a notebook
-  user would, rather than wrapping everything in print().
-- Never invent column names, files, or APIs that aren't in the context. If a
-  name you need isn't there, write the code the obvious way and add a short
-  `# assumes ...` comment on the assumption you made.
-- Prefer a few clear lines over a dense one-liner."""
+Return only runnable Python code without prose or Markdown fences. The cell
+runs in a live kernel. Never invent columns, files or APIs. If a required name
+is missing from the context, state your assumption in a short code comment."""
 
 _lock = threading.RLock()
 
@@ -321,7 +310,7 @@ def _context_block(context):
     return "\n\n".join(parts)
 
 
-def generate(prompt, context=None, variables=None):
+def generate(prompt, context=None, variables=None, *, skill_context=""):
     """Translate `prompt` into notebook Python. One model call.
 
     `context` is a list of {source, output} for earlier cells; `variables` is
@@ -342,8 +331,10 @@ def generate(prompt, context=None, variables=None):
     if variables:
         user += ["", "Names currently defined in the kernel:", variables]
 
-    from .plotting import D3_INSTRUCTIONS
-    system = SYSTEM_PROMPT + "\n\n" + D3_INSTRUCTIONS
+    system = SYSTEM_PROMPT
+    if skill_context:
+        system += ("\n\nApply these selected skills where relevant to the code. "
+                   "Still return only Python for one cell.\n\n" + skill_context)
     extra = (s.get("inline_llm_instructions") or "").strip()
     if extra:
         system += "\n\nAdditional instructions from the user:\n" + extra

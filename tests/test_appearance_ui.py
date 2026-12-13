@@ -1,12 +1,15 @@
 """Appearance, responsive layout and keyboard workflows in a disposable app."""
 
+import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 
 import nbformat
 from playwright.sync_api import expect, sync_playwright
 from ui_server import authenticate_browser, launch_browser, rerun_isolated
+from gusnotebook.terminals import focus_hook_file
 
 
 def main():
@@ -79,15 +82,58 @@ def main():
         expect(file_row).to_have_css('font-size', '12px')
         assert file_row.bounding_box()['height'] == 24
         # Each rail button opens its own full-height section.
-        assert page.locator('#skills svg').count() == 0
         for section in ['skills', 'sessions']:
             page.click('#sidebar-' + section)
             assert page.locator('#' + section + ' .strip-head').bounding_box()['height'] == 44
             expect(page.locator('#sidebar-' + section)).to_have_attribute('aria-pressed', 'true')
             expect(page.locator('#sidebar-files-pane')).not_to_be_visible()
         page.click('#sidebar-skills')
-        page.locator('#skills .strip-new').click()
+        # Generate the hook before creating a skill, as in an open agent.
+        script = focus_hook_file(stable=True)
+        session_id = page.evaluate('currentSession')
+
+        def prompt_context():
+            result = subprocess.run(['/bin/sh', script], input='{"prompt":"Check my data"}',
+                                    env={**os.environ, 'NB_SESSION': session_id, 'NB_TERMINAL': 'test'},
+                                    capture_output=True, text=True, timeout=10, check=True)
+            return json.loads(result.stdout)['hookSpecificOutput']['additionalContext']
+
+        def skill_change(response):
+            return (response.url.endswith('/api/sessions/' + session_id)
+                    and response.request.method == 'POST' and 'skill' in response.request.post_data_json)
+
+        d3 = page.get_by_role('checkbox', name='d3-visualization')
+        deck = page.get_by_role('checkbox', name='html-slide-deck')
+        expect(d3).to_be_checked()
+        expect(deck).to_be_checked()
+        expect(page.locator('.skill-row input:not(:checked)')).to_have_count(0)
+        context = prompt_context()
+        assert 'assets/deck.html' in context and 'window.d3' in context
+        page.get_by_role('button', name='Edit skill d3-visualization').click()
+        expect(page.locator('#skill-scope')).to_have_value('agents-inline')
+        assert 'window.d3' in page.locator('#skill-body').input_value()
+        page.keyboard.press('Escape')
+        with page.expect_response(skill_change):
+            d3.uncheck()
+        context = prompt_context()
+        assert 'assets/deck.html' in context and 'window.d3' not in context
+        with page.expect_response(skill_change):
+            d3.check()
+        context = prompt_context()
+        assert 'assets/deck.html' in context and context.count('window.d3') == 1
+        with page.expect_response(skill_change):
+            deck.uncheck()
+        context = prompt_context()
+        assert 'assets/deck.html' not in context and 'window.d3' in context
+        with page.expect_response(skill_change):
+            d3.uncheck()
+        context = prompt_context()
+        assert 'assets/deck.html' not in context and 'window.d3' not in context
+        print('PASS: D3 and slide decks toggle independently in a running agent hook')
+
+        page.locator('#skills').get_by_role('button', name='New skill', exact=True).click()
         expect(page.locator('#skill-back')).to_be_visible()
+        expect(page.locator('#skill-scope')).to_have_value('agents')
         page.fill('#skill-name', 'Compact skill')
         page.fill('#skill-body', '# Reusable snippet\n\n```python\nprint("compact")\n```')
         page.locator('#skill-back .btn.primary').click()
@@ -95,13 +141,54 @@ def main():
         skill = page.locator('.skill-row').filter(has_text='compact-skill')
         expect(skill).to_have_text('compact-skill')
         assert skill.bounding_box()['height'] == 26
+        checkbox = skill.get_by_role('checkbox', name='compact-skill')
+        expect(checkbox).to_be_checked()
+        assert '# Reusable snippet' in prompt_context()
+        with page.expect_response(skill_change):
+            skill.locator('.nm').click()
+        expect(checkbox).not_to_be_checked()
+        assert page.evaluate('cells.length') == 3
+        assert '# Reusable snippet' not in prompt_context()
+        with page.expect_response(skill_change):
+            checkbox.press('Space')
+        expect(checkbox).to_be_checked()
+        assert '# Reusable snippet\n\n```python\nprint("compact")\n```' in prompt_context()
         skill.click(button='right')
         page.get_by_role('menu', name='Skill actions').get_by_role('menuitem', name='Edit skill…').click()
         expect(page.locator('#skill-name')).to_have_value('compact-skill')
         page.keyboard.press('Escape')
-        skill.press('F2')
+        checkbox.press('F2')
         expect(page.locator('#skill-back')).to_be_visible()
         page.keyboard.press('Escape')
+        # The action buttons are independent of the checkbox, including when
+        # activated from the keyboard. A rename keeps the skill selected.
+        skill.get_by_role('button', name='Edit skill compact-skill').press('Enter')
+        expect(checkbox).to_be_checked()
+        expect(page.locator('#skill-body')).to_have_value('# Reusable snippet\n\n```python\nprint("compact")\n```')
+        page.fill('#skill-name', 'Report review')
+        page.fill('#skill-desc', 'When reporting results')
+        page.select_option('#skill-scope', 'agents-inline')
+        page.fill('#skill-body', 'Verify all totals.')
+        page.locator('#skill-back .btn.primary').click()
+        updated = page.locator('.skill-row[data-skill="report-review"]')
+        expect(updated.get_by_role('checkbox')).to_be_checked()
+        expect(page.get_by_role('group', name='Claude, Codex and inline AI')).to_contain_text('report-review')
+        expect(skill).to_have_count(0)
+        context = prompt_context()
+        assert 'When reporting results' in context and 'Verify all totals.' in context
+        assert '# Reusable snippet' not in context
+        delete = updated.get_by_role('button', name='Delete skill report-review')
+        delete.click()
+        expect(page.locator('#ask-title')).to_contain_text('report-review')
+        expect(page.locator('#ask-hint')).to_contain_text('every session')
+        page.keyboard.press('Escape')
+        expect(updated.get_by_role('checkbox')).to_be_checked()
+        delete.press('Enter')
+        page.locator('#ask-ok').click()
+        expect(updated).to_have_count(0)
+        assert 'Verify all totals.' not in prompt_context()
+        assert page.evaluate('cells.length') == 3
+        print('PASS: create, toggle, edit, rename, cancel and confirm deletion with live prompt context')
         page.locator('#sidebar-sessions').press('Enter')
         session = page.locator('.session-row.current')
         assert session.bounding_box()['height'] == 26
@@ -147,6 +234,9 @@ def main():
         page.keyboard.press('Enter')
         expect(page.locator('#skills')).to_be_visible()
         expect(page.locator('#sessions')).not_to_be_visible()
+        expect(d3).not_to_be_checked()
+        expect(deck).not_to_be_checked()
+        expect(page.get_by_role('checkbox', name='csv-peek')).to_be_checked()
         page.screenshot(path=str(screenshots / 'sidebar-skills.png'))
         page.evaluate('path => showInFileTree(path)', str(notebook))
         expect(page.locator('#sidebar-files-pane')).to_be_visible()

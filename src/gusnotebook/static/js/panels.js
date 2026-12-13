@@ -5,21 +5,7 @@
  * what fixes the load order: it must not run until the functions it opens tabs
  * with exist. */
 
-/* ---------- Skills ----------
- * A skill is one markdown file: a description, a note on when (and when not) to
- * use it, and a code block. Two consumers read the same file, which is the whole
- * point of the format — write the practice once and both benefit:
- *
- *   Claude   — the directory is passed as --plugin-dir, so /csv-peek works and
- *              Claude can cite the practice while writing code.
- *   Notebook — clicking a skill inserts its first code block as a cell. No model
- *              call: if you already know which snippet you want, waiting on a
- *              generation to reproduce it is a step backwards.
- *
- * Scope is a deliberate limit. Snippets and practices, not frameworks: code with
- * its own dependencies belongs in an importable module where it can be versioned
- * and tested, not pasted out of markdown into a cell.
- */
+/* Skills are shared files. Each session chooses which ones its agents receive. */
 let skillList = [];
 let editingSkill = null;      // the id being edited, or null for a new one
 
@@ -32,24 +18,72 @@ async function loadSkills() {
 }
 
 function renderSkills() {
-  document.querySelector('#skills .strip-head').title = `${skillList.length} skills. Click a name to insert its code; right-click for actions.`;
-  document.getElementById('skill-list').innerHTML = skillList.map(s => `
-    <div class="skill-row" role="button" tabindex="0" data-skill="${escapeAttr(s.id)}"
-         onclick="insertSkill(this.dataset.skill)" oncontextmenu="skillContext(event, this.dataset.skill)"
-         title="${escapeAttr(s.description || s.name)}&#10;Click to add as a cell. Right-click or press F2 to edit.">
-      <span class="nm">${escapeHtml(s.name)}</span>
-    </div>`).join('') ||
-    '<div class="skill-empty">No skills yet. Choose <b>New</b> to write a reusable snippet. Claude reads skills too.</div>';
+  const row = s => `
+    <div class="skill-row" data-skill="${escapeAttr(s.id)}" tabindex="-1"
+         oncontextmenu="skillContext(event, this.dataset.skill)"
+         title="${escapeAttr(s.description || s.name)}&#10;Right-click for actions or press F2 to edit.">
+      <label>
+        <input type="checkbox" value="${escapeAttr(s.id)}" aria-describedby="skill-help"
+               onchange="toggleSkill(this)">
+        <span class="nm">${escapeHtml(s.name)}</span>
+      </label>
+      <button class="skill-action" aria-label="Edit skill ${escapeAttr(s.name)}" title="Edit skill"
+              onclick="openSkill(this.closest('.skill-row').dataset.skill)">${icon('edit')}</button>
+      <button class="skill-action delete" aria-label="Delete skill ${escapeAttr(s.name)}" title="Delete skill"
+              onclick="deleteSkill(this.closest('.skill-row').dataset.skill)">${icon('trash')}</button>
+    </div>`;
+  const groups = [
+    ['agents', 'Claude and Codex'],
+    ['agents-inline', 'Claude, Codex and inline AI'],
+    ['project', 'Linked project agents only'],
+  ];
+  document.getElementById('skill-list').innerHTML = groups.map(([scope, label]) => {
+    const rows = skillList.filter(s => s.scope === scope).map(row).join('');
+    return rows ? `<div role="group" aria-label="${label}"><div class="skill-heading">${label}</div>${rows}</div>` : '';
+  }).join('') ||
+    '<div class="skill-empty">Choose <b>New skill</b> to write your first skill.</div>';
+  syncSkillSelection();
+}
+
+function syncSkillSelection() {
+  const session = sessionList.find(s => s.id === currentSession);
+  const enabled = new Set(session?.enabled_skills);
+  for (const box of document.querySelectorAll('.skill-row input')) {
+    if (box.dataset.saving !== currentSession) box.checked = enabled.has(box.value);
+  }
+}
+
+async function toggleSkill(box) {
+  const sid = currentSession;
+  if (!sid || box.dataset.saving === sid) return;
+  box.dataset.saving = sid;
+  try {
+    // A second click during the request must win, even on a slow connection.
+    let enabled;
+    do {
+      enabled = box.checked;
+      await api('/api/sessions/' + encodeURIComponent(sid), {
+        method: 'POST', body: JSON.stringify({skill: {id: box.value, enabled}}),
+      });
+    } while (currentSession === sid && box.isConnected && box.checked !== enabled);
+  } catch (err) {
+    flash('Cannot update skill selection: ' + errText(err));
+  } finally {
+    if (box.dataset.saving === sid) delete box.dataset.saving;
+    if (currentSession === sid) await loadSessions();
+  }
 }
 
 function skillContext(event, id) {
   event.preventDefault(); event.stopPropagation();
   const row = event.currentTarget;
-  row.focus();
+  row.querySelector('input').focus();
   const box = row.getBoundingClientRect();
   showFileCtx(event.clientX || box.left, event.clientY || box.bottom, [
-    {label: 'Insert code', action: () => insertSkill(id)},
+    ...(skillList.find(s => s.id === id)?.code
+      ? [{label: 'Insert code', action: () => insertSkill(id)}] : []),
     {label: 'Edit skill…', action: () => openSkill(id)},
+    {label: 'Delete skill…', action: () => deleteSkill(id), danger: true},
   ], 'Skill actions');
 }
 
@@ -83,14 +117,15 @@ async function insertSkill(sid) {
   flash(`Added "${s.name}" — edit it, then ⇧⏎ to run`);
 }
 
-function openSkill(sid, ev) {
-  if (ev) ev.stopPropagation();       // the row itself inserts the code
+function openSkill(sid) {
   const s = sid ? skillList.find(x => x.id === sid) : null;
+  if (sid && !s) { flash('This skill is no longer available.'); return; }
   editingSkill = s ? s.id : null;
   document.getElementById('skill-title').textContent =
-    s ? `Skill · ${s.name}` : 'New skill';
+    s ? `Edit skill · ${s.name}` : 'New skill';
   document.getElementById('skill-name').value = s ? s.name : '';
   document.getElementById('skill-desc').value = s ? s.description : '';
+  document.getElementById('skill-scope').value = s ? s.scope : 'agents';
   document.getElementById('skill-body').value = s ? s.body : '';
   // Nothing to delete when it doesn't exist yet.
   document.getElementById('skill-del').style.display = s ? '' : 'none';
@@ -106,8 +141,7 @@ function openSkill(sid, ev) {
   }, 30);
 }
 
-function newSkill(ev) {
-  if (ev) ev.stopPropagation();       // the header toggles the list
+function newSkill() {
   openSkill(null);
 }
 
@@ -132,6 +166,7 @@ async function saveSkill() {
   const body = {
     name,
     description: document.getElementById('skill-desc').value.trim(),
+    scope: document.getElementById('skill-scope').value,
     body: document.getElementById('skill-body').value,
   };
   if (editingSkill) body.id = editingSkill;
@@ -139,24 +174,23 @@ async function saveSkill() {
     await api('/api/skills', {method: 'POST', body: JSON.stringify(body)});
   } catch (err) { flash('Cannot save the skill: ' + errText(err)); return; }
   closeSkill();
-  await loadSkills();
-  // Said plainly, because it's surprising otherwise: a plugin's skills are read
-  // when Claude starts, so a terminal already open won't know about this one.
-  flash(`Saved "${name}" — new Claude sessions will see it`);
+  await Promise.all([loadSkills(), loadSessions()]);
+  flash(body.id ? `Saved "${name}"` : `Created "${name}" and enabled it in all sessions.`);
 }
 
-async function deleteSkill() {
-  if (!editingSkill) return;
-  const s = skillList.find(x => x.id === editingSkill);
-  const ok = await askConfirm(`Delete skill "${s ? s.name : editingSkill}"?`,
-                              'The markdown file is removed.', 'Delete');
+async function deleteSkill(sid = editingSkill) {
+  if (!sid) return;
+  const name = skillList.find(x => x.id === sid)?.name || sid;
+  const ok = await askConfirm(`Delete skill "${name}"?`,
+    'This permanently deletes the skill folder and removes the skill from every session. ' +
+    'To turn it off only in this session, uncheck it instead.', 'Delete');
   if (!ok) return;
   try {
-    await api('/api/skills/' + encodeURIComponent(editingSkill),
-              {method: 'DELETE'});
+    await api('/api/skills/' + encodeURIComponent(sid), {method: 'DELETE'});
   } catch (err) { flash('Cannot delete: ' + errText(err)); return; }
-  closeSkill();
+  if (editingSkill === sid) closeSkill();
   await loadSkills();
+  flash(`Deleted "${name}"`);
 }
 
 /* ---------- Sessions ----------
@@ -223,6 +257,7 @@ async function loadSessions() {
     sessionList = data.sessions || [];
     setCurrentSession(data.current);
     renderSessions();
+    syncSkillSelection();
     return serverMoved;
   } catch (err) { sessionList = []; }
   renderSessions();

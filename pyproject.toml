@@ -61,6 +61,6 @@ gusnb = "gusnotebook.cli:main"
 # `static/` (the stylesheet and the page's eight JS files) package data without
 # a MANIFEST or a force-include — a wheel that builds but serves a 404 for its
 # own stylesheet is the failure this arrangement avoids.
-# Editable starter skills live in the user's state directory. The bundled HTML
-# slide-deck skill and its template ship here so agents can read them on any host.
+# Bundled skills and their assets ship here. The app installs editable copies
+# into the user's state directory.
 packages = ["src/gusnotebook"]

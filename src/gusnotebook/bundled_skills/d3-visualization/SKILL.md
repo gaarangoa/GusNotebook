@@ -1,33 +1,39 @@
-"""Shared plotting guidance for notebook agents and starter snippets."""
+---
+name: d3-visualization
+description: Use the bundled D3.js library for responsive notebook charts and figures.
+scope: agents-inline
+---
 
-D3_INSTRUCTIONS = r"""Notebook figures and plots — required default:
-When asked to create a figure, plot, chart, or data visualization in a notebook,
-start directly with a D3.js figure in the notebook cell. Use D3 unless the user
-explicitly requests a different library or rendering method. Do not first make
-a Matplotlib, Seaborn, Plotly, or other alternative figure, or ask which library
-to use. Generic plotting examples and starter skills do not override this rule;
-an explicit user request does.
+# D3 notebook figures
 
-GusNotebook bundles D3.js 7.9.0 locally and provides `window.d3` synchronously in
-every notebook HTML output before the cell's scripts execute. Use Python's
-`from IPython.display import HTML, display` and `display(HTML(...))` containing
-the figure markup and an inline <script> that uses `d3`. No CDN, external script,
-npm/pip install, or library download is needed. Keep data inline too: serialize
-Python data with json.dumps(..., allow_nan=False).replace('<', '\\u003c') before
-embedding it in a script. Use the user's actual data, label axes and units, and
-give SVG figures a responsive viewBox. Draw the final figure immediately without
-animation or transition timers. Write and run the notebook cell; do not leave
-the figure code only in the terminal. Honor explicit requests for alternatives.
-"""
+Use D3.js for notebook plots unless the user asks for a different library or
+rendering method. Use the actual data, label axes and units, and keep the
+figure code alongside its Python data preparation in the cell.
 
-D3_EXAMPLE = r'''```python
+GusNotebook provides `window.d3` (D3.js 7.9.0) before each notebook HTML
+output's scripts execute. Use `display(HTML(...))` with inline markup and
+JavaScript. No CDN, install, or external script is needed. Serialize Python
+data with `json.dumps(data, allow_nan=False).replace("<", "\\u003c")` to keep
+the payload safe inside a script tag. Use a distinct root ID for each chart,
+scope JavaScript in an IIFE, and scope CSS to the visualization.
+
+Use an SVG viewBox that scales with the available width. For a slide, aim for
+about 700 × 430 px overall for a single plot or 600 × 400 px each for two
+side-by-side plots. Allow room for axis labels and legends. Give the
+`.viz-root` container a transparent background with no margin or padding.
+Draw marks and labels in their final state immediately. Avoid transitions,
+animation timers, and delayed reveals unless the user asks for animation.
+
+## Example
+
+```python
 import json
 from IPython.display import HTML, display
 
 # Replace this example data and labels with the user's actual data.
 data = [{"label": "A", "value": 18}, {"label": "B", "value": 32}, {"label": "C", "value": 24}]
 payload = json.dumps(data, allow_nan=False).replace("<", "\\u003c")
-display(HTML("""<div id="chart"></div><script>
+display(HTML("""<div class="viz-root" id="chart" style="background:none;margin:0;padding:0"></div><script>
 (() => {
   const data = """ + payload + """;
   const width = 640, height = 320;
@@ -55,4 +61,4 @@ display(HTML("""<div id="chart"></div><script>
     .attr('y', 16).attr('text-anchor', 'middle').text('Value');
 })();
 </script>"""))
-```'''
+```

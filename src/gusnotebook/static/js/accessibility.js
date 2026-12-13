@@ -67,20 +67,24 @@ document.addEventListener('keydown', event => {
   }
   const target = event.target;
   if (!(target instanceof Element)) return;
-  if (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable) return;
-  if (target.closest('#venv-menu') && event.key === 'Escape') {
-    event.preventDefault(); closeVenvMenu(); return;
+  const skillRow = target.closest('.skill-row');
+  if (skillRow && target.matches('input') && event.key === 'Enter') {
+    event.preventDefault(); target.click(); return;
   }
-  if (target.matches('.skill-row, .session-row') && (event.key === 'F2' || event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
+  if ((skillRow || target.matches('.session-row')) && (event.key === 'F2' || event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
     event.preventDefault();
-    const skill = target.dataset.skill;
+    const skill = skillRow?.dataset.skill;
     if (event.key === 'F2') {
       if (skill) openSkill(skill); else renameSession(target.dataset.session);
     } else {
-      const context = {currentTarget: target, preventDefault() {}, stopPropagation() {}};
+      const context = {currentTarget: skillRow || target, preventDefault() {}, stopPropagation() {}};
       if (skill) skillContext(context, skill); else sessionContext(context, target.dataset.session);
     }
     return;
+  }
+  if (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable) return;
+  if (target.closest('#venv-menu') && event.key === 'Escape') {
+    event.preventDefault(); closeVenvMenu(); return;
   }
   if (target.matches('#tabs [role="tab"]') && (event.key === 'F2' || event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
     event.preventDefault();

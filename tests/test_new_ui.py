@@ -777,7 +777,7 @@ def main():
         pg.evaluate("(t) => document.getElementById('set-model').value = t", target)
         pg.evaluate(
             "document.getElementById('set-instructions').value = 'prefer polars'")
-        pg.click("button.btn.primary")
+        pg.click("#settings-save")
         # The modal closing is what saveSettings does last, so it's the honest
         # signal that the round trip finished.
         pg.wait_for_selector("#settings-back:not(.on)", state="attached", timeout=20000)
@@ -805,7 +805,7 @@ def main():
         pg.evaluate(
             "document.getElementById('set-gw-key').value = 'sk-SUITE-SESSION-KEY'")
         pg.evaluate("document.getElementById('set-gw-store').value = 'session'")
-        pg.click("button.btn.primary")
+        pg.click("#settings-save")
         pg.wait_for_function(
             "settingsData.key_source === 'session'", timeout=20000)
         check("key held for the session", pg.evaluate("settingsData.key_source"),
@@ -821,7 +821,7 @@ def main():
         shown = pg.input_value("#set-gw-key")
         check("shown masked, not in the clear",
               "SUITE" not in shown and bool(shown), True)
-        pg.click("button.btn.primary")
+        pg.click("#settings-save")
         pg.wait_for_selector("#settings-back:not(.on)", state="attached", timeout=20000)
         pg.click(".app-header button[onclick='openSettings()']")
         pg.wait_for_function("!!settingsData", timeout=20000)
@@ -830,7 +830,7 @@ def main():
 
         # Clear it again: the app falls back to the environment / .env.
         pg.evaluate("document.getElementById('set-gw-key').value = ''")
-        pg.click("button.btn.primary")
+        pg.click("#settings-save")
         pg.wait_for_function(
             "settingsData.key_source !== 'session'", timeout=20000)
         check("falls back once cleared", pg.evaluate("settingsData.key_source"),
@@ -842,7 +842,7 @@ def main():
         pg.wait_for_function("!!settingsData", timeout=20000)
         pg.evaluate(
             "document.getElementById('set-model-custom').value = 'some-custom-deployment'")
-        pg.click("button.btn.primary")
+        pg.click("#settings-save")
         pg.wait_for_function(
             "settingsData.settings.inline_llm_model === 'some-custom-deployment'",
             timeout=20000)
@@ -858,7 +858,7 @@ def main():
                     original)
         pg.evaluate("(v) => document.getElementById('set-instructions').value = v || ''",
                     original_instr)
-        pg.click("button.btn.primary")
+        pg.click("#settings-save")
         pg.wait_for_function(
             f"settingsData.settings.inline_llm_model === {json.dumps(original)}",
             timeout=20000)
@@ -999,7 +999,7 @@ def main():
         go_to(pg, FIX)
         pg.select_option('#agent-kind', 'claude')
         for entry in ("Agent", "Terminal"):
-            pg.locator('#agent-pane').get_by_role('button', name=entry, exact=True).click()
+            pg.locator('#agent-pane .term-btn').filter(has_text=entry).click()
             pg.wait_for_timeout(1500)
         pg.wait_for_function("terms.length >= 2", timeout=20000)
         sessions = get("/api/terminals")["terminals"]
@@ -1033,8 +1033,11 @@ def main():
         pg.keyboard.press("Escape")
 
         go_to(pg, FIX)
-        pg.evaluate("setTimeout(newSession, 0)")
+        # The session ID changes before the new workspace's tabs and Files
+        # location have loaded. Await the same action the sidebar starts.
+        pg.evaluate("() => { window.newSessionDone = newSession(); }")
         answer_name(pg, "Second")
+        pg.evaluate("window.newSessionDone")
         pg.wait_for_function(
             f"currentSession && currentSession !== {json.dumps(first_session)}",
             timeout=30000)
@@ -1053,6 +1056,14 @@ def main():
         check("and they're not on screen here",
               pg.evaluate("tabs.length"), 0)
         second = pg.evaluate("currentSession")
+        pg.click("#sidebar-skills")
+        d3_skill = pg.locator('[data-skill="d3-visualization"] input')
+        check("a new session starts with every skill on",
+              pg.locator(".skill-row input:not(:checked)").count(), 0)
+        with pg.expect_response(lambda r: r.url.endswith('/api/sessions/' + second)
+                                 and r.request.method == 'POST' and 'skill' in r.request.post_data_json):
+            d3_skill.uncheck()
+        pg.click("#sidebar-sessions")
 
         # A session is page-scoped, not one mutable server-global. Two browser
         # windows can stay on separate workspaces and switching either one must
@@ -1083,11 +1094,13 @@ def main():
               pg.evaluate("tabs.length") == len(sess[first_session]["tabs"]), True)
         check("switching back restores its Files location",
               pg.evaluate("fileState.path"), first_root)
+        check("the first session kept D3 enabled", d3_skill.is_checked(), True)
         pg.evaluate(f"switchSession({json.dumps(second)})")
         pg.wait_for_function(
             f"currentSession === {json.dumps(second)}", timeout=30000)
         check("switching forward restores the other Files location",
               pg.evaluate("fileState.path"), str(DEEP.resolve()))
+        check("the second session remembers D3 is off", d3_skill.is_checked(), False)
 
         # Deleting is the one destructive path — it must not take the files.
         (FIX / "kept.py").write_text("still here\n")
@@ -1118,7 +1131,7 @@ def main():
         check("the last session is refused, with a reason",
               "last session" in flash_text(pg, "last session"), True)
 
-        print("\n-- skills: one markdown file, two consumers")
+        print("\n-- skills: agent instructions and notebook snippets")
         check("rail button is visible", pg.locator('#sidebar-skills').is_visible(), True)
         check("shut by default", pg.locator("#skill-list").is_visible(), False)
         pg.click("#sidebar-skills")
@@ -1152,12 +1165,11 @@ def main():
         # concatenating them would produce a cell that contradicts itself.
         check("only the first code block is the snippet",
               made["code"], "suite_marker = 7")
-        check("front matter is what Claude reads", pathlib.Path(made["path"])
+        check("skill is saved as Markdown with front matter", pathlib.Path(made["path"])
               .read_text().startswith("---\nname: suite-skill\ndescription: "),
               True)
 
-        # Clicking inserts a cell. No model call — if you know which snippet you
-        # want, waiting on a generation to reproduce it is a step backwards.
+        # Insert code is independent of the agent selection.
         post("/api/files/new", {"directory": str(FIX), "name": "skill.ipynb",
                                 "kind": "file"})
         pg.evaluate(f"openFile('{(FIX / 'skill.ipynb').resolve()}')")
@@ -1165,7 +1177,8 @@ def main():
             f"tab({json.dumps(str((FIX / 'skill.ipynb').resolve()))})",
             timeout=20000)
         before = pg.evaluate("cells.length")
-        pg.evaluate("insertSkill('suite-skill')")
+        pg.locator('[data-skill="suite-skill"]').click(button="right")
+        pg.get_by_role("menu", name="Skill actions").get_by_role("menuitem", name="Insert code").click()
         pg.wait_for_function(f"cells.length === {before + 1}", timeout=20000)
         cid = pg.evaluate("cells[cells.length-1].id")
         src = pg.eval_on_selector(f"#ed-{cid}", "e => e.value")
@@ -1621,11 +1634,13 @@ def main():
                 "import time; print('working', flush=True); time.sleep(1); print(6*7)"))
         pg.click(f"#ed-{e2} .cm-content")
         pg.keyboard.press("Shift+Enter")
-        pg.wait_for_selector(f"#out-{e2} .spin", timeout=10000)
-        check("running uses animated progress dots", pg.eval_on_selector(
-            f"#out-{e2} .spin",
-            "e => getComputedStyle(e, '::after').animationName"),
-              "progress-dots")
+        # The first streamed output replaces the spinner. Query the current
+        # node and read its style in one browser task to avoid a detached node.
+        animation = pg.wait_for_function("""selector => {
+          const spin = document.querySelector(selector);
+          return spin && getComputedStyle(spin, '::after').animationName;
+        }""", arg=f"#out-{e2} .spin", timeout=10000)
+        check("running uses animated progress dots", animation.json_value(), "progress-dots")
         pg.wait_for_function(
             f"document.getElementById('out-{e2}').innerText.includes('working')",
             timeout=10000)
@@ -2029,8 +2044,12 @@ def main():
         check("and the stylesheet and scripts beside it",
               [(pkg_dir / "static" / "app.css").is_file(),
                sorted(p.name for p in (pkg_dir / "static" / "js").glob("*.js"))],
-              [True, ["accessibility.js", "actions.js", "appearance.js", "auth.js", "browser.js", "cells.js", "core.js",
-                      "editor.js", "environments.js", "events.js", "git.js", "history.js", "icons.js", "layout.js", "markdown.js", "panels.js", "terminals.js", "tunnels.js"]])
+              [True, ["accessibility.js", "accounts.js", "actions.js", "agent-session-folders.js",
+                      "agent-sessions.js", "appearance.js", "auth.js", "browser.js", "cells.js",
+                      "core.js", "editor.js", "environments.js", "events.js", "git.js", "gspy-editor.js",
+                      "gspy.js", "history.js", "icons.js", "json-view.js", "layout.js", "markdown.js",
+                      "markup-view.js", "mermaid.js", "panels.js", "projects.js", "tabular.js",
+                      "terminal-clipboard.js", "terminal-compact.js", "terminals.js", "tunnels.js"]])
         # Work is separate again: the file browser and new tabs start where the
         # user launched the app, not where the code happens to be installed.
         work = pathlib.Path(get("/api/files")["cwd"])

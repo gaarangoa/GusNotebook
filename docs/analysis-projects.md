@@ -3,10 +3,11 @@
 Work in the normal GusNotebook workspace: HTML and notebook tabs in the center,
 Claude/Codex terminal chat on the right. Create or open a project with
 **+ → Project**, then use the usual **Agent → Claude or Codex** control
-while browsing its folder. Describe the report or slide you want. The agent receives the project's
-data, environment, folder, Git, and slide-deck instructions. It runs the analysis
-through notebooks, importing reusable Python modules when appropriate, then
-embeds the actual output into your HTML layout.
+while browsing its folder. The agent receives the project's approved input paths,
+environment, layout, provenance rules and Git exclusions automatically.
+The **project-report**, **html-slide-deck** and **d3-visualization** skills
+start enabled for notebook exports, presentation design and D3 charts.
+Uncheck any of them in **Skills** to turn them off for this session.
 
 For example:
 
@@ -24,9 +25,9 @@ adapted from the user's model-architecture presentation: white slides, blue
 headings, compact cards, workflow diagrams, and results tables. The five sample
 layouts can be removed, duplicated, or rearranged. They contain placeholders,
 not example scientific results. Slides adapt to narrow screens and support printing.
-Project agents are directed to read the bundled
-[slide-deck skill](../src/gusnotebook/bundled_skills/html-slide-deck/SKILL.md)
-when creating presentations. Existing reports keep their design.
+The [slide-deck skill](../src/gusnotebook/bundled_skills/html-slide-deck/SKILL.md)
+includes a separate editable copy of the template and covers standalone decks
+as well. Editing or deleting this skill leaves new project scaffolding intact.
 
 There is one Agent control. The terminal's working directory determines its
 project: registered project folders and their subfolders receive project rules,
@@ -49,7 +50,7 @@ scoped to the current context. Open a fresh conversation to discard old context 
 ```text
 code/
   src/                    # Python code
-  notebooks/              # executable notebooks with Python and D3
+  notebooks/              # executable Python notebooks
   tests/                  # tests, excluded from Git
   pyproject.toml          # dependency definitions
   uv.lock                 # locked dependency versions
@@ -84,6 +85,9 @@ review diffs, stage files, commit and push. Commit history replaces
 the separate run-ID/review workflow. Cell history stays inside the notebook and
 therefore travels with its Git versions.
 
+The **project-git** skill guides agents through reviewing and committing related
+code, notebooks and dependency files together.
+
 Use your existing GitHub remote and credentials. If this is a new repository,
 configure its intended GitHub URL once in the terminal:
 
@@ -103,7 +107,7 @@ It does not create a GitHub repository automatically.
 
 ### Choose notebooks and Python modules
 
-Project agents choose by scientific purpose:
+The **project-notebooks** skill guides agents in organizing work by scientific purpose.
 
 - Continue the same question in its existing notebook, including additional
   figures, revisions and reruns. Follow the producing notebook/cell when changing
@@ -122,9 +126,8 @@ Project agents choose by scientific purpose:
 Keep each notebook's question, approved inputs, parameters/seeds, explanations,
 module links and calls, figure-specific plotting code, outputs and interpretation
 visible. Maintain an index of notebook purposes and module links in `code/README.md`.
-These are project-specific agent instructions, not a rule that automatically
-splits files or moves existing code. Ordinary notebooks outside projects keep
-their current behavior.
+This skill applies only while the agent is in a linked project. Checking it
+leaves existing files in place.
 
 `gusnb project context` lists notebooks directly inside the project's notebook
 folder without reading their contents. The project's **Notebook** button offers
@@ -288,9 +291,9 @@ portable foundation for future tracking integrations without another service.
 
 ### Generate report outputs
 
-Once preparation finishes, choose the notebook using the policy above. Keep the
-analysis-specific Python, calls to reusable modules and D3 `display(HTML(...))`
-code there:
+Once preparation finishes, choose the notebook. Keep the analysis-specific
+Python, calls to reusable modules and plotting code there. With
+**d3-visualization** selected, use `display(HTML(...))` for D3 figures.
 
 ```bash
 gusnb -n /path/to/project/code/notebooks/analysis.ipynb add - < plot_cell.py

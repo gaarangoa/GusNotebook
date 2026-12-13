@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from gusnotebook.app import create_app, close_app
 from gusnotebook import llm, terminals
-from gusnotebook.project_agent import instructions_for, SLIDE_DECK_INSTRUCTIONS
+from gusnotebook.project_agent import instructions_for
 
 
 class ProjectAgentTests(unittest.TestCase):
@@ -44,31 +44,35 @@ class ProjectAgentTests(unittest.TestCase):
             for extra, expected in (('Keep my custom preference.', False),
                                     (instructions_for(self.first), True)):
                 claude = terminals.claude_args(extra)
+                self.addCleanup(terminals.Session('test', self.root, command=['claude', *claude]).close)
                 prompt_path = Path(claude[claude.index('--append-system-prompt-file') + 1])
-                self.addCleanup(prompt_path.unlink, missing_ok=True)
                 codex = terminals.codex_args(extra)
                 codex_prompt = json.loads(next(arg.split('=',1)[1] for arg in codex
                                               if arg.startswith('developer_instructions=')))
                 for prompt in (prompt_path.read_text(), codex_prompt):
-                    self.assertEqual(SLIDE_DECK_INSTRUCTIONS.strip() in prompt, expected)
+                    for optional in ('html-slide-deck', 'assets/deck.html', 'D3', 'project-report',
+                                     'Choose notebooks and modules by scientific purpose',
+                                     'context.notebook is only the default', 'code/README.md',
+                                     'export-output CELL_ID', 'commit with a meaningful message'):
+                        self.assertNotIn(optional, prompt)
                     for rule in ('project context', 'layout_paths', 'Git paths', 'authorized inputs',
                                  'gusnb project data --file -', 'data/README.md', 'layout_paths.processed',
-                                 'data/access.yaml', 'gusnb project inputs',
-                                 'Choose notebooks and modules by scientific purpose',
-                                 'context.notebook is only the default', 'code/README.md'):
+                                 'data/access.yaml', 'gusnb project inputs'):
                         self.assertEqual(rule in prompt, expected, rule)
-                    self.assertIn('D3.js', prompt)
                     if not expected:
                         self.assertIn('Keep my custom preference.', prompt)
 
     def test_hook_budget_fits_project_policy_paths_and_focused_content(self):
         context = self.request_as(self.project_agent).json
+        skills = self.client.post('/api/prompt', json={'prompt': 'Check the input'},
+                                  headers={'X-Terminal-Id': self.project_agent.id}).json['skill_context']
+        self.assertIn('project-notebooks', skills)
         with patch.object(terminals, 'standing_instructions', return_value=''), \
                 patch.object(terminals, 'focus_hook_file', return_value='/tmp/focus.sh'):
             args = terminals.codex_args()
         hook = next(arg for arg in args if arg.startswith('hooks.UserPromptSubmit='))
         limit = int(re.search(r'additionalContextLimit=(\d+)', hook).group(1))
-        self.assertLess(len(json.dumps(context, indent=2)) + len(terminals.FOCUS_CONTEXT) + 2000, limit)
+        self.assertLess(len(skills) + len(json.dumps(context, indent=2)) + len(terminals.FOCUS_CONTEXT) + 2000, limit)
 
     def test_launch_infers_project_from_directory_and_preserves_subfolder(self):
         self.workspace.instructions = 'Keep my workspace preference.'
@@ -86,7 +90,7 @@ class ProjectAgentTests(unittest.TestCase):
                 prompt = command.call_args.args[1]
                 self.assertIn('Keep my workspace preference.', prompt)
                 self.assertEqual('project context' in prompt, linked)
-                self.assertEqual('html-slide-deck' in prompt, linked)
+                self.assertNotIn('html-slide-deck', prompt)
 
     def test_directory_changes_attach_switch_and_detach_existing_terminal(self):
         from urllib.parse import quote
@@ -102,15 +106,52 @@ class ProjectAgentTests(unittest.TestCase):
                 self.assertIn('read that original path directly', response.json['instructions'])
 
     def test_prompt_hook_directory_selects_project_and_records_prompt(self):
+        self.client.post('/api/skills', json={'name':'review', 'body':'Verify the final denominators.'})
+        self.client.post('/api/sessions/'+self.workspace.id, json={'skill': {'id':'review', 'enabled':True}})
         response = self.client.post('/api/prompt', json={'prompt':'Use the approved cohort', 'cwd':self.second['path']},
                                     headers={'X-Terminal-Id':self.ordinary.id})
         self.assertEqual(response.status_code, 200)
+        self.assertIn('Verify the final denominators.', response.json['skill_context'])
         self.assertEqual(self.ordinary.project, self.second['id'])
         events = self.runtime.projects.view(self.second['id'])['events']
         self.assertTrue(any(e.get('text') == 'Use the approved cohort' for e in events))
         self.client.post('/api/prompt', json={'prompt':'General notebook work', 'cwd':str(self.root)},
                          headers={'X-Terminal-Id':self.ordinary.id})
         self.assertIsNone(self.ordinary.project)
+
+    def test_project_workflows_are_independent_and_follow_terminal_directory(self):
+        def select(name, enabled=True):
+            response = self.client.post('/api/sessions/' + self.workspace.id,
+                                        json={'skill': {'id': name, 'enabled': enabled}})
+            self.assertEqual(response.status_code, 200, response.json)
+
+        def prompt(cwd):
+            response = self.client.post('/api/prompt', json={'prompt': 'Review', 'cwd': str(cwd)},
+                                        headers={'X-Terminal-Id': self.ordinary.id})
+            return response.json['skill_context']
+
+        for key in self.workspace.enabled_skills:
+            if key not in ('project-report', 'project-git'):
+                select(key, False)
+        self.assertEqual(prompt(self.root), '')
+        response = self.client.post('/api/projects/' + self.first['id'] + '/open', json={},
+                                    headers={'X-Terminal-Id': self.ordinary.id})
+        self.assertIn('Notebook-backed reports', response.json['skill_context'])
+        selected = prompt(self.first['path'])
+        self.assertIn('Version project work', selected)
+        self.assertIn('export-output CELL_ID', selected)
+        self.assertNotIn('project-notebooks', selected)
+        self.assertNotIn('html-slide-deck', selected)
+        self.assertNotIn('D3', selected)
+        select('project-git', False)
+        select('project-notebooks')
+        selected = prompt(self.second['path'])
+        self.assertIn('Choose notebooks and modules by scientific purpose', selected)
+        self.assertNotIn('Version project work', selected)
+        self.assertEqual(prompt(self.root), '')
+        select('html-slide-deck')
+        self.assertIn('assets/deck.html', prompt(self.root))
+        self.assertNotIn('project-report', prompt(self.root))
 
     def test_nested_projects_take_precedence_and_prefix_siblings_do_not_match(self):
         nested = self.runtime.projects.create('nested', self.first['path'])

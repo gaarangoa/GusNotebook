@@ -1,37 +1,37 @@
-"""Skills — small reusable snippets and practices, for Claude and the notebook.
+"""Skills — reusable instructions and snippets for agents and the notebook.
 
 A skill is one directory holding a `SKILL.md`: YAML front matter (`name`,
-`description`) and a body that says when to use it, when not to, and shows the
-code. Deliberately the format Claude Code already reads, so the same file serves
-two consumers without being written twice:
+`description`, optional `scope`) and a Markdown body. The same file serves three purposes:
 
-  * **Claude** — `plugin_args()` points a session at `SKILLS_DIR` with
-    `--plugin-dir`, so `/csv-peek` works and Claude can cite the practice.
+  * **Claude and Codex** — `prompt_context()` reads the skills checked in
+    this workspace each time the user submits a prompt. Skills can also be
+    limited to linked projects or shared with inline AI cell generation.
+  * **Claude commands** — `plugin_args()` provides the native slash commands.
   * **The notebook** — `code_of()` pulls the first Python block out of the body
     for the Skills picker, which inserts it as a cell. No model call: the point
     of a snippet is that you already know what you want.
 
-The scope is a deliberate limit, and it's the whole reason this is useful. A
-skill is a snippet plus the judgement around it — a dozen lines you'd otherwise
-retype, with a note on when it's the wrong tool. It is *not* a framework, a
-class hierarchy, or anything with its own dependencies: a library that needs
-installing belongs in a package where it can be versioned and tested, not
-copy-pasted out of a markdown file into a cell. Enforcing that is the job of
-whoever writes the skill, but `MAX_BYTES` catches the extreme case.
-
-Files are plain markdown on disk, so a skill can be written in the app, edited
-in any editor, read without this code, and committed to git.
+Bundled skills are copied into the editable library once. Each copy includes
+its own assets so changes are independent from project scaffolding.
 """
 
+import hashlib
+import json
+import logging
 import pathlib
 import re
 import shutil
+import tempfile
 import threading
 
 from werkzeug.local import LocalProxy
 
 from . import paths
-from .plotting import D3_EXAMPLE, D3_INSTRUCTIONS
+from .persistence import atomic_write
+
+BUNDLED_DIR = pathlib.Path(__file__).parent / "bundled_skills"
+AGENT_SCOPES = ("agents", "agents-inline")
+SCOPES = (*AGENT_SCOPES, "project")
 
 # Laid out as a Claude Code plugin, because that's what makes `--plugin-dir`
 # work: a manifest beside a `skills/` directory of SKILL.md files.
@@ -45,15 +45,19 @@ MANIFEST = LocalProxy(lambda: PLUGIN_DIR / ".claude-plugin" / "plugin.json")
 
 PLUGIN_NAME = "notebook-skills"
 
-# A snippet, not a library. Well past anything that belongs in one cell, so it
-# only trips on the case this format can't serve — see the module docstring.
+# Keep reusable code libraries outside of the instructions.
 MAX_BYTES = 64 * 1024
+
+# Allow a full-sized skill and its heading without letting a large library
+# crowd out the project and focused document in the prompt hook.
+MAX_CONTEXT_CHARS = MAX_BYTES + 4096
 
 FRONT = re.compile(r"^---\s*\n(.*?)\n---\s*\n?(.*)$", re.S)
 # ```python / ```py, or a bare fence: a snippet is Python here either way.
 BLOCK = re.compile(r"```(?:python|py)?\s*\n(.*?)```", re.S)
 
 _lock = threading.RLock()
+_command_plugins = {}
 
 
 def _slug(name):
@@ -87,13 +91,42 @@ def ensure_plugin():
 
 
 def plugin_args():
-    """`--plugin-dir` arguments for a Claude session, or [] if there's nothing.
+    """Expose manual slash commands without a second automatic skill source.
 
-    Empty when no skill exists: passing a plugin with an empty `skills/` adds a
-    name to Claude's `/`-menu that does nothing, which is worse than absent.
+    Passing the library directly lets Claude discover and invoke unchecked
+    skills. Give this terminal a manual-only plugin, leaving user files intact.
+    Keep ownership of the temporary directory so cleanup never removes a path
+    supplied by a caller.
     """
-    ensure_plugin()
-    return ["--plugin-dir", str(PLUGIN_DIR)] if _dirs() else []
+    with _lock:
+        entries = all_skills()
+        if not entries:
+            return []
+        plugin = tempfile.TemporaryDirectory(prefix="nb-claude-skills-")
+        root = pathlib.Path(plugin.name)
+        try:
+            (root / ".claude-plugin").mkdir()
+            shutil.copyfile(str(MANIFEST), root / ".claude-plugin" / "plugin.json")
+            for skill in entries:
+                directory = root / "skills" / skill["id"]
+                directory.mkdir(parents=True)
+                # Quote descriptions containing YAML punctuation, e.g. "Use: ...".
+                description = json.dumps(skill["description"], ensure_ascii=False)
+                (directory / "SKILL.md").write_text(
+                    f"---\ndisable-model-invocation: true\ndescription: {description}\n---\n\n"
+                    f"{_agent_body(skill)}\n", encoding="utf-8")
+        except OSError:
+            plugin.cleanup()
+            raise
+        _command_plugins[plugin.name] = plugin
+        return ["--plugin-dir", plugin.name]
+
+
+def release_plugin(path):
+    with _lock:
+        plugin = _command_plugins.pop(path, None)
+    if plugin:
+        plugin.cleanup()
 
 
 def _dirs():
@@ -109,9 +142,8 @@ def _dirs():
 def parse(text):
     """Split a SKILL.md into front matter and body.
 
-    Hand-rolled rather than via a YAML dependency: the front matter this format
-    needs is `name` and `description`, both plain one-line strings, and the file
-    is more likely to be edited by hand than generated.
+    Legacy descriptions may contain unquoted YAML punctuation. Keep reading
+    these as one-line strings alongside the editor's quoted strings.
     """
     m = FRONT.match(text or "")
     if not m:
@@ -121,7 +153,14 @@ def parse(text):
         if ":" not in line or line.startswith((" ", "\t", "#")):
             continue
         k, _, v = line.partition(":")
-        meta[k.strip()] = v.strip().strip('"').strip("'")
+        value = v.strip()
+        if value.startswith('"'):
+            try:
+                meta[k.strip()] = json.loads(value)
+                continue
+            except ValueError:
+                pass
+        meta[k.strip()] = value.strip('"').strip("'")
     return meta, m.group(2).strip()
 
 
@@ -142,6 +181,7 @@ def _read(d):
     return {
         "id": d.name,
         "name": meta.get("name") or d.name,
+        "scope": meta["scope"] if meta.get("scope") in SCOPES else "agents",
         "description": meta.get("description") or "",
         "body": body,
         "code": code_of(body),
@@ -150,6 +190,12 @@ def _read(d):
 
 
 # --- CRUD ---
+
+def skill_ids():
+    """List available names without loading skill contents."""
+    with _lock:
+        return [d.name for d in _dirs()]
+
 
 def all_skills():
     ensure_plugin()
@@ -162,20 +208,83 @@ def all_skills():
     return out
 
 
+def _skill_dir(sid):
+    """Look up the exact directory listed in the picker. Only new names get slugged."""
+    if not isinstance(sid, str) or sid in ("", ".", "..") or pathlib.Path(sid).name != sid:
+        raise ValueError("Invalid skill id")
+    return SKILLS_DIR / sid
+
+
 def get(sid):
-    d = SKILLS_DIR / _slug(sid)
+    d = _skill_dir(sid)
     if not (d / "SKILL.md").is_file():
         raise ValueError(f"no such skill: {sid}")
     return _read(d)
 
 
-def _compose(name, description, body):
-    desc = " ".join((description or "").split())       # front matter is one line
-    return (f"---\nname: {_slug(name)}\ndescription: {desc}\n---\n\n"
+def _agent_body(skill):
+    """Inline Markdown has no base directory. Resolve local template links
+    against the editable copy, including after a rename or a new install.
+    """
+    root = pathlib.Path(skill["path"]).parent
+    return re.sub(r"\]\((assets/[^)\n]+)\)",
+                  lambda m: f"](<{root / m[1]}>)", skill["body"])
+
+
+def _selected(enabled, scopes):
+    selected = []
+    with _lock:
+        for sid in enabled:
+            try:
+                skill = get(sid)
+                if skill["scope"] in scopes:
+                    selected.append(skill)
+            except (ValueError, OSError):
+                continue  # A file may have been removed outside the app.
+    return selected
+
+
+def inline_context(enabled):
+    """Inline AI cannot open files. Only send explicitly shared text."""
+    context = "\n\n".join(f"## {s['name']}\n{s['description']}\n{s['body']}"
+                          for s in _selected(enabled, ("agents-inline",)))
+    if len(context) > MAX_CONTEXT_CHARS:
+        raise ValueError("Too much skill text for inline AI. Uncheck some skills and try again.")
+    return context
+
+
+def prompt_context(enabled, *, scopes=AGENT_SCOPES):
+    """Read only the selected skills, in selection order, for this turn."""
+    selected = _selected(enabled, scopes)
+    if not selected:
+        return ""
+    start = ("GusNotebook skills enabled for this prompt. Apply only the skills "
+             "relevant to the user's request and respect the current project rules.\n")
+    end = "\nEnd of selected GusNotebook skills.\n\n"
+    # Reserve a reference for every file before filling in complete bodies.
+    # A large early selection must not silently displace later skills.
+    parts = [f"\nRead the selected skill {s['id']} from {s['path']}\n" for s in selected]
+    remaining = MAX_CONTEXT_CHARS - len(start) - len(end) - sum(map(len, parts))
+    for i, skill in enumerate(selected):
+        block = f"\n## {skill['name']}\n"
+        if skill["description"]:
+            block += skill["description"] + "\n"
+        block += _agent_body(skill) + "\n"
+        extra = len(block) - len(parts[i])
+        if extra <= remaining:
+            parts[i] = block
+            remaining -= extra
+    return start + "".join(parts) + end
+
+
+def _compose(name, description, body, scope="agents"):
+    desc = json.dumps(" ".join((description or "").split()), ensure_ascii=False)
+    target = "" if scope == "agents" else f"scope: {scope}\n"
+    return (f"---\nname: {_slug(name)}\ndescription: {desc}\n{target}---\n\n"
             f"{(body or '').strip()}\n")
 
 
-def save(name, description, body, sid=None):
+def save(name, description, body, sid=None, *, scope=None):
     """Create a skill, or update the one at `sid`.
 
     Renaming moves the directory, because the directory name *is* the `/command`
@@ -195,243 +304,88 @@ def save(name, description, body, sid=None):
     slug = _slug(name)
     with _lock:
         d = SKILLS_DIR / slug
-        old = SKILLS_DIR / _slug(sid) if sid else None
-        if old and old != d and old.is_dir():
-            if d.exists():
-                raise ValueError(f"a skill called {slug} already exists")
-            old.rename(d)
-        elif not sid and d.exists():
+        old = _skill_dir(sid) if sid is not None else None
+        if old and not (old / "SKILL.md").is_file():
+            raise ValueError("This skill was renamed or deleted. Reopen the skill list.")
+        if scope is None:
+            scope = _read(old)["scope"] if old else "agents"
+        if scope not in SCOPES:
+            raise ValueError("Invalid skill scope")
+        if old != d and d.exists():
             raise ValueError(f"a skill called {slug} already exists")
-        d.mkdir(parents=True, exist_ok=True)
-        (d / "SKILL.md").write_text(
-            _compose(name, description, body), encoding="utf-8")
-    return _read(d)
+        if old and old != d:
+            old.rename(d)
+        try:
+            atomic_write(d / "SKILL.md", _compose(name, description, body, scope))
+        except OSError:
+            if old and old != d:
+                d.rename(old)
+            raise
+        return _read(d)
 
 
 def delete(sid):
-    d = SKILLS_DIR / _slug(sid)
-    if not d.is_dir():
-        return False
+    d = _skill_dir(sid)
     with _lock:
-        shutil.rmtree(d, ignore_errors=True)
+        if not (d / "SKILL.md").is_file():
+            return False
+        shutil.rmtree(d)
     return True
 
 
-# --- the starter set ---
-
-# Enough to show what a skill is for without pretending to be a library. Each
-# one is a snippet plus the judgement that goes with it — including when not to
-# use it, which is the part a bare snippet can't carry.
-#
-# `work-on-this-cell` is the odd one out and ships anyway: it documents this
-# app's own feature, so a fresh install where Claude doesn't know `gusnb` exists
-# is exactly the install that needs it. It's also the one starter with no Python
-# block — a practice rather than a snippet — so the picker reports "no code
-# block" rather than inserting an empty cell.
-# Recognize only our untouched original starter when upgrading existing installs.
-LEGACY_PLOT_DEFAULTS = ("plot-defaults",
-     "A readable matplotlib figure: labelled axes, no chartjunk, room for the labels.",
-     """Use for any plot someone other than you will look at. Matplotlib's
-defaults are small, unlabelled, and boxed in; four lines fix it. An axis without
-units is the single most common reason a chart has to be explained out loud.
-
-```python
-import matplotlib.pyplot as plt
-
-fig, ax = plt.subplots(figsize=(8, 4.5), dpi=120)
-ax.plot(x, y, lw=1.6)
-
-ax.set_xlabel("Date")
-ax.set_ylabel("Revenue (GBP, thousands)")   # always name the unit
-ax.set_title("Revenue by month")
-ax.grid(alpha=.3, lw=.6)
-for side in ("top", "right"):
-    ax.spines[side].set_visible(False)      # the box adds nothing
-fig.tight_layout()                          # stop long labels being clipped
-```""")
-
-STARTERS = [
-    ("work-on-this-cell",
-     "Iterate on the notebook cell the user is parked on: write it, run it, fix "
-     "what fails.",
-     """Use when the user asks for something that plainly refers to the cell
-they're looking at — "extract the site and n columns", "make this handle missing
-dates", "why is this empty?". Their active cell is already in your context: the
-app injects it on every prompt, so you don't need to ask which cell or fetch it.
-
-The loop, from anywhere:
-
-```bash
-gusnb here                    # the focused cell: source, output, and its id
-gusnb here - --run            # replace it from stdin and run it
-gusnb undo <cell_id>          # put back what a replace overwrote
-```
-
-`here - --run` prints the cell's output back to you, including the traceback if
-it raised. That's the signal to iterate on: rewrite, run again, repeat. Three
-attempts is usually the point at which the problem is your assumption about the
-data rather than the code — stop and say what you found instead of trying a
-fourth variation.
-
-Pin the id `here` prints and use it for the rest of the loop. Don't re-run
-`here` between attempts: the user may have clicked another cell while you
-worked, and you'd silently start editing that one instead.
-
-Two things worth being careful about, because neither is recoverable by the
-model:
-
-- **Replacing is destructive.** The old source goes on that cell's undo stack
-  (the ↶ in the browser, one step per replace, independent per cell), but the
-  user still has to notice and click it. Don't rewrite a cell that already works
-  unless they asked you to. When the request is additive — "now also plot it" —
-  `gusnb add -` a new cell below instead.
-- **"It ran" is not "it's right."** No exception only means no exception. Read
-  the output and say whether it's what they asked for; if the frame came back
-  empty or a column is all NaN, that's the finding, not a success.
-
-Not for work that isn't about one cell. A refactor across the notebook, or
-anything where the answer is a file rather than a cell, is ordinary editing —
-use your normal tools and leave the notebook's cells alone."""),
-
-    ("csv-peek",
-     "Load a messy CSV without dtype surprises: read as text, convert on purpose.",
-     """Use when a CSV is new to you, or has mixed types, blanks, or ids with
-leading zeros. Pandas guesses a dtype per column and quietly turns `007` into
-`7`, `1/2` into a date, and a column with one stray `"n/a"` into `object`.
-Reading everything as text first makes every conversion yours.
-
-Not for files big enough to matter — strings cost more memory than the parsed
-types. Past a few hundred MB, pass an explicit `dtype=` map instead.
-
-```python
-import pandas as pd
-
-df = pd.read_csv(path, dtype=str, keep_default_na=False, na_values=[""])
-print(df.shape)
-
-# Convert deliberately, one column at a time. errors="coerce" turns anything
-# unparseable into NaN rather than raising, so the count below tells you how
-# much of the column was junk.
-num = pd.to_numeric(df["amount"], errors="coerce")
-print(f"{num.isna().sum()} of {len(num)} values in 'amount' did not parse")
-
-df.head()
-```"""),
-
-    ("df-overview",
-     "First look at a DataFrame: shape, dtypes, missingness, and cardinality.",
-     """Run this before analysing an unfamiliar table. It answers the four
-questions that decide what you can do with it — how big, what types, what's
-missing, and which columns are categorical — in one output instead of four
-half-remembered calls.
-
-```python
-import pandas as pd
+# These snippets predate the installation record. A missing one in an existing
+# library may have been intentionally deleted or renamed.
+_ORIGINAL_STARTERS = {"work-on-this-cell", "csv-peek", "df-overview", "sql-to-df", "checkpoint"}
+# Exact shipped SKILL.md contents for the matplotlib and D3 plot-defaults
+# starters. A user-edited file, even one with the same title, stays untouched.
+_PLOT_DEFAULTS = {
+    "d521c8ed4a3086b61841144a58995b55bdbbce971b063ffe82bab202ab89fb06",
+    "1be80b9a4f574c9eef8ff39a80f538e1dd39435b43a940db852207bb58bb7af7",
+}
 
 
-def overview(df):
-    "One row per column: dtype, nulls, distinct values, and an example."
-    return pd.DataFrame({
-        "dtype": df.dtypes.astype(str),
-        "nulls": df.isna().sum(),
-        "null_%": (df.isna().mean() * 100).round(1),
-        "distinct": df.nunique(dropna=True),
-        # A real value, not the first row, which is often blank in dirty data.
-        "example": [df[c].dropna().iloc[0] if df[c].notna().any() else None
-                    for c in df.columns],
-    })
+def install_starters(store=None):
+    """Offer each bundled skill once, including new workflows on upgrades.
 
-
-print(f"{len(df):,} rows x {len(df.columns)} columns")
-overview(df)
-```"""),
-
-    ("plot-defaults",
-     "A D3 notebook figure using the bundled library, unless another renderer is requested.",
-     D3_INSTRUCTIONS + "\n" + D3_EXAMPLE),
-
-    ("sql-to-df",
-     "Query a database into a DataFrame with parameters, never string formatting.",
-     """Use whenever a query takes a value from a variable. Interpolating with
-f-strings or `%` is how SQL injection happens, and it also breaks on any value
-containing a quote — a surname like O'Brien is enough. Placeholders let the
-driver handle quoting and typing.
-
-```python
-import pandas as pd
-from sqlalchemy import create_engine, text
-
-engine = create_engine(url)          # e.g. "postgresql+psycopg://user@host/db"
-
-# :placeholders, with values passed separately. Never build this with f-strings.
-query = text("select id, site, measured_at, value "
-             "from readings "
-             "where site = :site and measured_at >= :since "
-             "order by measured_at")
-
-with engine.connect() as conn:
-    df = pd.read_sql(query, conn, params={"site": site, "since": since})
-
-print(f"{len(df):,} rows")
-df.head()
-```"""),
-
-    ("checkpoint",
-     "Cache an expensive step to disk so a kernel restart doesn't redo it.",
-     """Use for the slow cell in a notebook — a long query, a download, an
-hour of feature building. Reruns read the file instead, so restarting the kernel
-costs seconds rather than the whole pipeline.
-
-Two rules. Put the checkpoint path somewhere ignored by git, and delete it when
-the *inputs* change: a cache keyed only on a filename will happily serve you
-yesterday's data all day. If that's a real risk, put a date or a parameter in
-the name.
-
-```python
-import pathlib
-import pandas as pd
-
-CACHE = pathlib.Path("cache")
-CACHE.mkdir(exist_ok=True)
-
-
-def checkpoint(name, build):
-    "Return the cached DataFrame, or build it and cache it."
-    path = CACHE / f"{name}.parquet"     # parquet keeps dtypes; csv doesn't
-    if path.exists():
-        print(f"cached: {path}")
-        return pd.read_parquet(path)
-    df = build()
-    df.to_parquet(path, index=False)
-    print(f"built and cached: {path}")
-    return df
-
-
-df = checkpoint("readings-2026-q1", lambda: pd.read_sql(query, engine))
-```"""),
-]
-
-
-def install_starters():
-    """Write the starter skills, once, if the user has none.
-
-    Only when the directory is empty: this is a first-run demonstration of the
-    format, and re-adding a starter the user deliberately deleted would make
-    deletion feel broken. The untouched legacy plotting starter is upgraded;
-    customized skills are never replaced.
+    Keep a record separate from the editable copies so that even deleting the
+    last skill is durable. An existing name always belongs to the user.
     """
-    ensure_plugin()
-    if _dirs():
-        with _lock:
-            plot = SKILLS_DIR / "plot-defaults" / "SKILL.md"
-            if plot.is_file() and plot.read_text(encoding="utf-8") == _compose(*LEGACY_PLOT_DEFAULTS):
-                save(*next(starter for starter in STARTERS if starter[0] == "plot-defaults"),
-                     sid="plot-defaults")
-        return []
-    made = []
-    for name, description, body in STARTERS:
+    with _lock:
+        record = PLUGIN_DIR / ".installed-skills.json"
+        existing = MANIFEST.is_file() or bool(_dirs())
+        ensure_plugin()
         try:
-            made.append(save(name, description, body))
-        except (ValueError, OSError):
-            continue
-    return made
+            installed = set(json.loads(record.read_text(encoding="utf-8")))
+        except FileNotFoundError:
+            installed = _ORIGINAL_STARTERS.copy() if existing else set()
+        except (ValueError, TypeError, OSError):
+            # The library is still usable. Preserve both it and the unreadable
+            # record instead of accidentally bringing back deleted skills.
+            logging.getLogger(__name__).warning("Cannot read skill installation record %s", record)
+            return []
+        made = []
+        for source in sorted(BUNDLED_DIR.glob("*/SKILL.md")):
+            sid = source.parent.name
+            if sid in installed:
+                continue
+            target = SKILLS_DIR / sid
+            if not target.exists():
+                old = SKILLS_DIR / "plot-defaults" / "SKILL.md"
+                if (sid == "d3-visualization" and old.is_file() and
+                        hashlib.sha256(old.read_bytes()).hexdigest() in _PLOT_DEFAULTS):
+                    meta, body = parse(source.read_text(encoding="utf-8"))
+                    made.append(save(sid, meta["description"], body, sid="plot-defaults",
+                                     scope=meta["scope"]))
+                    if store:
+                        store.replace_skill("plot-defaults", sid)
+                else:
+                    # Copy assets along with the instructions. Editing or deleting
+                    # this copy must never change the project scaffolding template.
+                    with tempfile.TemporaryDirectory(dir=str(PLUGIN_DIR)) as tmp:
+                        staged = pathlib.Path(tmp) / sid
+                        shutil.copytree(source.parent, staged)
+                        staged.rename(target)
+                    made.append(_read(target))
+            installed.add(sid)
+            atomic_write(record, json.dumps(sorted(installed)) + "\n")
+        return made

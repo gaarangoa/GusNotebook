@@ -4,6 +4,7 @@ import html as html_lib
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -15,16 +16,17 @@ import nbformat
 from playwright.sync_api import expect, sync_playwright
 from ui_server import authenticate_browser, launch_browser, rerun_isolated
 
-from gusnotebook.plotting import D3_EXAMPLE
-from gusnotebook.skills import code_of
+from gusnotebook.notebook import VIS_ROLE
+from gusnotebook.skills import BUNDLED_DIR, code_of
 
 
 def main():
     rerun_isolated(__file__)
     url = os.environ['GUSNOTEBOOK_TEST_URL']
-    notebook = Path(os.environ['GUSNOTEBOOK_TEST_ROOT']).resolve() / 'work' / 'd3.ipynb'
-    code = code_of(D3_EXAMPLE)
-    nbformat.write(nbformat.v4.new_notebook(cells=[nbformat.v4.new_code_cell(code)]), notebook)
+    notebook = Path(os.environ['GUSNOTEBOOK_TEST_ROOT']).resolve() / 'work' / "author's d3.ipynb"
+    code = code_of((BUNDLED_DIR / 'd3-visualization/SKILL.md').read_text())
+    vis = nbformat.v4.new_raw_cell('Chart values by category', metadata={'cell_role': VIS_ROLE})
+    nbformat.write(nbformat.v4.new_notebook(cells=[vis]), notebook)
     html = []
     with patch('IPython.display.display', side_effect=html.append):
         exec(code, {})
@@ -36,7 +38,8 @@ def main():
 
         def route(request):
             host = urlsplit(request.request.url).hostname or ''
-            if request.request.url.startswith(url) or host == '127.0.0.1' or host.endswith('.localhost'):
+            if (request.request.url.startswith(url) or host == '127.0.0.1' or host.endswith('.localhost')
+                    or request.request.url.startswith(notebook.parent.as_uri() + '/')):
                 request.continue_()
             else:
                 external.append(request.request.url)
@@ -49,8 +52,16 @@ def main():
         page.goto(url, wait_until='domcontentloaded')
         page.wait_for_function('booted')
         page.evaluate('path => openFile(path)', str(notebook))
-        page.wait_for_function('cells.length === 1 && cells[0].source.includes("d3.select")')
-        page.evaluate('async () => { await runCell(cells[0].id); }')
+        page.wait_for_function('cells.length === 1 && cells[0].cell_type === "vis"')
+        prompt = page.evaluate('visAgentPrompt(cells[0], cells[0].source)')
+        assert 'D3' not in prompt and 'viz-root' not in prompt and 'transition' not in prompt
+        command = shlex.split(prompt.split("cat <<'PY' | ")[1].splitlines()[0])
+        assert command == ['gusnb', '-n', str(notebook), 'set', vis.id, '-', '--code', '--run']
+        command[0] = str(Path(sys.executable).parent / 'gusnb')
+        result = subprocess.run(command, input=code, text=True, capture_output=True, timeout=30)
+        assert result.returncode == 0, result.stderr
+        page.wait_for_function('id => cells[0].id === id && cells[0].cell_type === "code" && cells[0].undo_depth === 1',
+                               arg=vis.id)
         frame = page.frame_locator('iframe[data-output-frame]').first
         expect(frame.locator('svg .bar')).to_have_count(3)
         expect(frame.locator('svg')).to_have_attribute('viewBox', '0 0 640 320')
@@ -198,14 +209,16 @@ def main():
 
         # Frames produced by the existing copy/export path carry D3 inline too.
         exported = page.evaluate('source => provenanceRenderHtml({mime: "text/html", source}, "d3-export")', source)
+        copied_file = notebook.parent / 'copied.html'
+        copied_file.write_text(exported)
         context.set_offline(True)
         copy = context.new_page()
         copy.on('pageerror', lambda error: errors.append(str(error)))
-        copy.set_content(exported)
+        copy.goto(copied_file.as_uri())
         expect(copy.frame_locator('iframe').locator('svg .bar')).to_have_count(3)
         expect(copy.frame_locator('iframe').locator('script[src]')).to_have_count(0)
         cli_copy = context.new_page()
-        cli_copy.set_content(exported_frame)
+        cli_copy.goto(fragment.as_uri())
         expect(cli_copy.frame_locator('iframe').locator('svg .bar')).to_have_count(3)
         assert not external, external
         assert not errors, errors

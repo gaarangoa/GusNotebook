@@ -102,6 +102,13 @@ def activate(project):
     if terminal and terminal.workspace and terminal.workspace != session.id:
         terminal = None
     if terminal:
+        # A terminal can join a project midway through a prompt, before the
+        # next hook. Only project-specific skills were absent from that prompt.
+        if not terminal.project:
+            from .skills import prompt_context
+            context = prompt_context(session.enabled_skills, scopes=("project",))
+            if context:
+                project["skill_context"] = context
         if terminal.project != project["id"]:
             context = cell_audit_context(agent=True)
             prompt = context.pop("prompt", None)

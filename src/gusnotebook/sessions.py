@@ -45,7 +45,7 @@ def _slug(name):
 
 class Session:
     def __init__(self, sid, name, root, tabs=None, terminals=None, active=None,
-                 instructions="", restrictions=None):
+                 instructions="", restrictions=None, enabled_skills=None):
         self.id = sid
         self.name = name
         self.root = str(root)
@@ -57,6 +57,9 @@ class Session:
         # app-wide ones from Settings. A session is a project, and a project's
         # guardrails don't belong to every other project on the machine.
         self.instructions = instructions or ""
+        # Only the selection is local to this workspace. Read the shared
+        # markdown again on each agent prompt, including in running terminals.
+        self.enabled_skills = list(dict.fromkeys(enabled_skills or []))
         # What Claude may not do here, on top of the app-wide set. Unioned with
         # it rather than replacing it: a session tightens, never loosens.
         self.restrictions = dict(restrictions or {})
@@ -65,6 +68,7 @@ class Session:
         return {"id": self.id, "name": self.name, "root": self.root,
                 "tabs": list(self.tabs), "terminals": list(self.terminals),
                 "active": self.active, "instructions": self.instructions,
+                "enabled_skills": list(self.enabled_skills),
                 "restrictions": dict(self.restrictions)}
 
     @classmethod
@@ -74,7 +78,7 @@ class Session:
                    d.get("root") or str(paths.work_dir()),
                    d.get("tabs"), d.get("terminals"), d.get("active"),
                    d.get("instructions") or "",
-                   d.get("restrictions") or {})
+                   d.get("restrictions") or {}, d.get("enabled_skills"))
 
 
 class SessionStore:
@@ -100,12 +104,15 @@ class SessionStore:
             s = Session.from_json(d)
             self._sessions[s.id] = s
         self._current = data.get("current")
+        # Older stores had no library inventory and wrote [] even for sessions
+        # that had never touched the picker. After migration, [] means all off.
+        self._skill_ids = data.get("skill_ids")
         if self._current not in self._sessions:
             self._current = next(iter(self._sessions), None)
 
     def _save(self):
         """Write atomically — a half-written file would lose every session."""
-        payload = {"current": self._current,
+        payload = {"current": self._current, "skill_ids": self._skill_ids,
                    "sessions": [s.to_json() for s in self._sessions.values()]}
         tmp = str(self.path) + ".tmp"
         try:
@@ -113,7 +120,8 @@ class SessionStore:
                 json.dump(payload, f, indent=2)
             os.replace(tmp, str(self.path))
         except OSError:
-            pass
+            return False
+        return True
 
     # --- the current session ---
 
@@ -162,7 +170,7 @@ class SessionStore:
             while sid in self._sessions:
                 sid = f"{base}-{n}"
                 n += 1
-            s = Session(sid, name, root)
+            s = Session(sid, name, root, enabled_skills=self._skill_ids)
             self._sessions[sid] = s
             if switch or self._current is None:
                 self._current = sid
@@ -194,6 +202,58 @@ class SessionStore:
             s.instructions = (text or "").strip()
             self._save()
             return s
+
+    def sync_skills(self, ids):
+        """Enable new library entries everywhere, preserving each session's choices."""
+        with self._lock:
+            ids = sorted(set(ids))
+            if ids == self._skill_ids:
+                return False
+            available = set(ids)
+            known = set(self._skill_ids or [])
+            added = [key for key in ids if key not in known]
+            for s in self._sessions.values():
+                enabled = [key for key in s.enabled_skills if key in available]
+                # Keep explicit selections from the old opt-in version.
+                if self._skill_ids is not None or not s.enabled_skills:
+                    enabled.extend(key for key in added if key not in enabled)
+                s.enabled_skills = enabled
+            self._skill_ids = ids
+            self._save()
+            return True
+
+    def set_skill_enabled(self, sid, skill, enabled):
+        """Change one checkbox without overwriting other windows' selections."""
+        with self._lock:
+            s = self._sessions.get(sid)
+            if s is None:
+                raise ValueError(f"no such session: {sid}")
+            previous = s.enabled_skills
+            if enabled == (skill in previous):
+                return
+            if enabled:
+                s.enabled_skills = [*previous, skill]
+            else:
+                s.enabled_skills = [key for key in previous if key != skill]
+            if not self._save():
+                s.enabled_skills = previous
+                raise OSError("Could not save this session's skill preferences")
+
+    def replace_skill(self, old, new=None):
+        """Follow a shared skill's rename or deletion in every workspace."""
+        with self._lock:
+            changed = False
+            if self._skill_ids is not None and old in self._skill_ids:
+                self._skill_ids = sorted((set(self._skill_ids) - {old}) | ({new} if new else set()))
+                changed = True
+            for s in self._sessions.values():
+                if old in s.enabled_skills:
+                    keys = (new if key == old else key for key in s.enabled_skills)
+                    s.enabled_skills = list(dict.fromkeys(key for key in keys if key))
+                    changed = True
+            if changed:
+                self._save()
+            return changed
 
     def set_restrictions(self, sid, restrictions):
         """What Claude may not do in this session, on top of the app-wide set.

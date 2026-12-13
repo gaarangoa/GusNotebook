@@ -22,6 +22,48 @@ Use the **Agent sessions** history button beside **Agent** and **Terminal** to
 find, preview, rename, resume, or delete saved Claude/Codex conversations in the
 current folder, nearby folders, or across the whole machine. [Folder session history](docs/agent-sessions.md).
 
+## Skills for agent prompts
+
+**All skills start enabled.** Open **Skills** and uncheck any you want to
+leave out of prompts in this session. Choices save automatically, even if
+you turn them all off. Each new session starts with every skill enabled.
+
+Choose **New skill**, name it, and write the instructions in Markdown.
+Code is optional. Saving a new skill enables it in every session. Editing
+or renaming an existing skill preserves each session's choices.
+
+Choose **Include when checked** in the editor to control where a skill goes.
+New skills go to Claude and Codex by default. You can also share a skill with
+inline AI code generation or limit it to agents in linked analysis projects.
+
+| Skill | What it does |
+| --- | --- |
+| [d3-visualization](src/gusnotebook/bundled_skills/d3-visualization/SKILL.md) | Use local D3.js for notebook charts, including Vis requests and inline AI cells. |
+| [html-slide-deck](src/gusnotebook/bundled_skills/html-slide-deck/SKILL.md) | Create a standalone HTML presentation or extend a linked deck. |
+| [notebook-python](src/gusnotebook/bundled_skills/notebook-python/SKILL.md) | Reuse live variables, group imports and display rich results in Python cells. |
+| [project-report](src/gusnotebook/bundled_skills/project-report/SKILL.md) | Embed executed notebook outputs in a project report. |
+| [project-notebooks](src/gusnotebook/bundled_skills/project-notebooks/SKILL.md) | Organize notebooks by scientific question and share Python modules. |
+| [project-git](src/gusnotebook/bundled_skills/project-git/SKILL.md) | Review and commit related analysis changes together. |
+
+These [bundled skills](src/gusnotebook/bundled_skills) are copied to your editable
+library once. Upgrades preserve edits and enable newly added skills. When
+upgrading from the opt-in version, an empty selection adopts the new defaults
+and a nonempty selection is kept.
+An unmodified `plot-defaults` starter becomes `d3-visualization` and keeps its
+selection. After upgrading, start a new agent to clear old startup instructions.
+
+Changes apply on the next prompt, even in an open agent terminal. Unchecking
+a skill stops future inclusion. Earlier messages stay in the conversation.
+For unusually large selections, GusNotebook gives the agent a file path for
+each skill that won't fit in the prompt.
+
+Click the **pencil** or press **F2** to edit or rename a skill. Click the
+**trash can** and confirm to delete its folder. Edits and deletions apply to
+all sessions. To turn a skill off in just one session, uncheck it.
+
+To put a snippet in a notebook, right-click the skill and choose **Insert code**.
+This adds the first Python block without running it or changing the selection.
+
 ## Install with uv
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) if needed,
@@ -58,11 +100,12 @@ the audit log as `.jsonl`. Ordinary `.ipynb` notebooks remain available.
 Use **+ → Project**, then the usual **Agent → Claude or Codex** control
 inside its folder, for reports backed by your approved data.
 It opens the HTML and linked Jupyter notebook in normal workspace tabs, manages
-Python with uv, and keeps the Python analysis and full D3 plotting code visible
+Python with uv, and keeps the Python analysis and plotting code visible
 in the notebook. Executed outputs are embedded into your HTML layout with
 notebook links. Git/GitHub track `code/` and its notebooks; `code/tests/`, data,
 environments and results are ignored. Projects use `code/`, `data/`, and `results/`.
-Project instructions apply automatically in registered project folders and subfolders.
+Project paths, approved inputs, environment information, provenance rules and Git
+exclusions apply automatically in registered project folders and subfolders.
 Outside them, agents keep the normal notebook/HTML workflow. Approved data stays
 at its original path; registration creates no dataset copies. Use **Inputs** to
 manually list approved data files/directories in `data/access.yaml`; agents receive

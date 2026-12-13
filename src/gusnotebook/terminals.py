@@ -14,8 +14,8 @@ Nothing starts a session implicitly: the notebook opens with no terminal, and
 the user asks for one.
 
 What an agent session is launched with is decided in one place, `command_for`.
-Both agents receive the standing instructions and current-target hook. Claude
-also receives the gateway credential, skills plugin, and the user's
+Both agents receive standing instructions and a hook for selected skills and the
+current target. Claude also receives the gateway credential, slash commands, and the user's
 Claude-specific **restrictions** — see RESTRICTION_RULES.
 """
 
@@ -286,7 +286,6 @@ def standing_instructions(extra=None, restrictions=None):
     `restrictions` is supplied; Codex does not receive that native rule syntax.
     """
     from . import llm                       # deferred: llm doesn't import terminals
-    from .plotting import D3_INSTRUCTIONS
     parts = []
     base = (llm.load_settings().get("claude_instructions") or "").strip()
     if base:
@@ -296,7 +295,7 @@ def standing_instructions(extra=None, restrictions=None):
         parts.append("Instructions for this session specifically:\n" + extra)
 
     note = restriction_note(restrictions)
-    body = D3_INSTRUCTIONS + "\n"
+    body = ""
     if parts:
         body += ("The user set these standing instructions for this workspace. "
                 "Follow them as you would the project's own conventions.\n\n"
@@ -318,8 +317,8 @@ def system_prompt_file(extra=None, restrictions=None):
 
     Two layers, global first: Settings holds what's always true, and `extra` is
     the current session's own note — sessions exist to separate projects, so
-    per-project guardrails belong there. Built-in notebook plotting guidance is
-    always included, even when the user has not set additional instructions.
+    per-project guardrails belong there. Selected skills arrive separately on
+    each prompt, so they can be changed without restarting the terminal.
 
     `restrictions` are enforced by the deny rules in the settings file, not by
     this text; it's here so Claude knows what it can't do before it tries, and
@@ -355,25 +354,14 @@ FOCUS_CONTEXT = (
 )
 
 FOCUS_HOOK = """#!/bin/sh
-# Written by GusNotebook. Injects the user's active notebook cell or visual
-# HTML/SVG selection as context on every prompt, and tells the app what was asked
-# so a cell an agent rewrites can show it. Claude's copy is deleted when its
-# terminal closes; Codex uses the stable app-state copy described below.
+# Written by GusNotebook. Injects selected skills, project instructions and the
+# current target as context on every prompt.
 NB_URL=${{NB_URL:-{url}}}
 export NB_URL
-# The hook payload, which carries the prompt. Handed to the app as-is rather than
-# picked apart here: the field is `prompt`, and the server can read one key out of
-# JSON far more reliably than sh can. Finish the bounded request before handing
-# control to the agent so change history captures the documents before edits.
-payload=$(cat)
-if command -v curl >/dev/null 2>&1; then
-  printf '%s' "$payload" | curl -sS -m 2 -X POST \
-    -H 'Content-Type: application/json' \
-    -H "X-Session-Id: $NB_SESSION" -H "Authorization: Bearer $NB_TOKEN" \
-    -H "X-Terminal-Id: $NB_TERMINAL" --data-binary @- \
-    "$NB_URL/api/prompt" >/dev/null 2>&1
-fi
 (
+# Read the hook payload on stdin. Record history before edits and include
+# skills even when there is no project or focused document.
+{nb} prompt-context 2>/dev/null
 # Project rules follow this terminal's working directory, including subfolders.
 # The selected browser document never changes the terminal's project.
 {nb} project context 2>/dev/null || printf '%s\\n' \
@@ -519,7 +507,7 @@ def codex_args(instructions=None):
     script = focus_hook_file(stable=True)
     if script:
         command = json.dumps(shlex.quote(script))
-        # Project rules plus paths/lineage and focused content exceed 12k.
+        # Keep room for project rules, selected skills and focused content.
         hook = ("[{hooks=[{type=\"command\",command=" + command
                 + ",timeout=5,additionalContextLimit=32000}]}]")
         args += ["--enable", "hooks", "-c", "hooks.UserPromptSubmit=" + hook]
@@ -739,7 +727,7 @@ class Session:
         The settings file names the hook script, so that goes too: a stray
         executable in /tmp is worse litter than a stray JSON file.
         """
-        for flag in ("--append-system-prompt-file", "--settings"):
+        for flag in ("--append-system-prompt-file", "--settings", "--plugin-dir"):
             try:
                 i = self.command.index(flag)
             except ValueError:
@@ -747,6 +735,13 @@ class Session:
             if i + 1 >= len(self.command):
                 continue
             path = self.command[i + 1]
+            if flag == "--plugin-dir":
+                from . import skills
+                try:
+                    skills.release_plugin(path)
+                except OSError:
+                    pass
+                continue
             if flag == "--settings":
                 try:
                     with open(path, encoding="utf-8") as f:

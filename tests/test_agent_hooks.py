@@ -20,15 +20,13 @@ class AgentHookTests(unittest.TestCase):
         self.cli = self.root/'gusnb'
         self.cli.write_text('''#!/bin/sh
 case "$1 $2" in
+  "prompt-context ") cat > "$TEST_PAYLOAD_FILE"; printf '%s' "$TEST_SKILLS"; exit 0 ;;
   "project context") printf '%s' "$TEST_PROJECT"; exit "${TEST_PROJECT_EXIT:-0}" ;;
   "here ") printf '%s' "$TEST_CELL"; exit "${TEST_CELL_EXIT:-0}" ;;
 esac
 exit 1
 ''')
         self.cli.chmod(0o700)
-        curl = self.root/'curl'
-        curl.write_text('#!/bin/sh\ncat > "$TEST_PAYLOAD_FILE"\n')
-        curl.chmod(0o700)
         self.env = {**os.environ, 'PATH':str(self.root)+os.pathsep+os.environ.get('PATH',''),
                     'TEST_PAYLOAD_FILE':str(self.root/'payload.json'),
                     'TEST_PROJECT':json.dumps({'name':'modeling', 'sources':[],
@@ -60,6 +58,14 @@ exit 1
         context = self.run_hook(TEST_PROJECT='', TEST_PROJECT_EXIT='1')
         self.assertIn('No analysis project context', context)
         self.assertIn('Cell 1:', context)
+
+    def test_skills_are_plain_context_even_without_a_project_or_cell(self):
+        skills = 'Practice α\n`$(exit 1)`\n{"decision":"block"}\n'
+        for missing in ('0', '1'):
+            context = self.run_hook(TEST_SKILLS=skills, TEST_PROJECT_EXIT=missing,
+                                    TEST_CELL_EXIT=missing)
+            self.assertEqual(context.count(skills), 1)
+            self.assertEqual('Cell 1:' in context, missing == '0')
 
     def test_project_context_survives_missing_focused_document(self):
         context = self.run_hook(TEST_CELL='', TEST_CELL_EXIT='1')
