@@ -2192,13 +2192,11 @@ button:disabled { opacity: .55; cursor: default; }
 .agent-history-modal { width: min(1000px, 94vw); }
 #agent-history-folder { margin: 0 0 10px; overflow-wrap: anywhere; color: var(--muted); }
 .agent-history-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.agent-history-scope { margin-bottom: 10px; gap: 6px 16px; overflow-wrap: anywhere; }
 .agent-history-filters input[type="search"] { flex: 1; min-width: 150px; }
 .agent-history-filters input[type="search"], .agent-history-filters select {
   color: var(--text); background: var(--surface); border: 1px solid var(--border);
   border-radius: 4px; padding: 5px 7px; font: inherit;
 }
-.agent-history-filters label { display: inline-flex; align-items: center; gap: 4px; }
 .agent-history-help, #agent-history-status, #agent-history-conversation-meta { color: var(--muted); overflow-wrap: anywhere; }
 .agent-history-browser { display: grid; grid-template-columns: clamp(180px, 25%, 240px) minmax(0, 1fr); margin-top: 12px; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
 .agent-history-browser h3 { margin: 0 0 8px; font: inherit; font-weight: 650; overflow-wrap: anywhere; }
@@ -2218,7 +2216,7 @@ button:disabled { opacity: .55; cursor: default; }
 .agent-folder-indent { display: grid; place-items: center; width: 14px; flex: none; }
 .agent-folder-toggle { align-self: stretch; }
 .agent-folder-toggle .icon { width: 12px; height: 12px; }
-#agent-history-status { margin: 5px 0; }
+#agent-history-status:not(:empty) { margin: 5px 0; }
 @media (max-width: 650px) {
   .agent-history-browser { grid-template-columns: minmax(0, 1fr); }
   .agent-history-folders { max-height: 22vh; border-right: 0; border-bottom: 1px solid var(--border); }
@@ -2229,9 +2227,6 @@ button:disabled { opacity: .55; cursor: default; }
 .agent-history-view:hover:not(:disabled) { background: var(--surface); }
 .agent-history-view:disabled { cursor: default; }
 .agent-history-view span { color: var(--muted); }
-.agent-history-row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-.agent-history-folder-tag { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 6px; border-radius: 4px; background: var(--surface); }
-.agent-history-folder-tag .icon { width: 12px; height: 12px; }
 .agent-history-detail-tools { display: flex; justify-content: space-between; gap: 8px; }
 .agent-history-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
 .agent-history-actions .agent-history-action { padding: 4px; }

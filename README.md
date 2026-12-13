@@ -19,8 +19,9 @@ decisions, and communicate findings with a clear record of how they evolved.
 Runs on **macOS and Linux (including WSL)**, locally or on a remote computer.
 Agent CLIs are optional. Install them where the workspace runs.
 Use the **Agent sessions** history button beside **Agent** and **Terminal** to
-find, preview, rename, resume, or delete saved Claude, Codex and Pi conversations in the
-current folder, nearby folders, or across the whole machine. [Folder session history](docs/agent-sessions.md).
+find, preview, rename, resume, or delete saved Claude, Codex and Pi conversations.
+The list opens across the whole machine. Select a folder to include everything
+under it. [Folder session history](docs/agent-sessions.md).
 
 ## Pi with local or network models
 

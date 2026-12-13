@@ -1,28 +1,18 @@
 # Agent sessions by folder
 
 Use the small **Agent sessions** history button beside **Agent** and **Terminal**.
-The picker opens with sessions saved directly in the folder shown in **Files**.
-Choose **All sessions** to see saved Claude, Codex and Pi conversations across the
-computer running GusNotebook, or select another folder in the machine-wide tree.
-An open-folder icon marks the current Files folder when it appears in the tree.
-Sessions from other folders show a folder tag. Open **History** to see a
-session’s full path.
+The picker opens on **All sessions** across the computer running GusNotebook.
+Select a folder in the tree to see its sessions and every level of subfolders,
+including collapsed branches. Choose **All sessions** to return to the full list.
 
-The **Folders** tree shows where sessions are saved within the **Look in** range.
-The tree uses the folders recorded in agent history and their parent paths,
-including session paths on mounted drives.
-Other folders include their subfolders by default, including collapsed branches.
-Use **Subfolder depth** to include all levels, just that folder, or one, two,
-or three levels below it. For example, two levels includes
-sessions in both `project/run` and `project/run/results` when you select `project`.
-The count beside each folder follows that depth and your search and agent filters.
+The **Folders** tree shows the paths recorded in agent history and their parents,
+including mounted drives. An open-folder icon marks the current **Files** folder
+when it appears in the tree. Selecting another folder here leaves **Files** unchanged.
 Use the arrow keys to navigate the tree and Enter to select a folder.
 
-Choose **All sessions** to return to the machine-wide list. To browse locally,
-use **Look in** to select the current folder or include up to two parents.
-In **Nearby sessions**, **Include subfolders** adds sessions below the outermost
-folder in that range. You can filter the list by agent or search by title,
-folder name, or session ID.
+Filter by agent or search by title, folder name, or session ID. Counts in the
+tree include all matching sessions in each folder and its subfolders. Hover
+over a session title or open **History** to see its full folder path.
 
 Click a conversation to load it in its saved working directory, or
 focus its existing terminal if it is already open. Use the row's **History**

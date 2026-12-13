@@ -18,42 +18,33 @@ class AgentSessionFolderTree {
     });
   }
 
-  update(root, anchor, counts, selected, folderDepth, wholeMachine) {
+  update(anchor, counts, selected) {
     const hadFocus = this.tree.contains(document.activeElement);
     const nodes = new Map();
     function add(path) {
       if (nodes.has(path)) return nodes.get(path);
-      const node = {path, name: path.slice(path.lastIndexOf('/') + 1) || '/', children: [], total: 0, depth: folderDepth(path)};
+      const node = {path, name: path.slice(path.lastIndexOf('/') + 1) || '/', children: [], total: 0};
       nodes.set(path, node);
-      if (path !== root && path !== '/') {
+      if (path !== '/') {
         node.parent = add(path.slice(0, path.lastIndexOf('/')) || '/');
         node.parent.children.push(node);
       }
       return node;
     }
-    if (!wholeMachine) {
-      add(anchor);
-      if (selected) add(selected);
-    }
     for (const [path, count] of Object.entries(counts)) {
-      let node = add(path);
-      for (let distance = 0; node; distance++) {
-        if (node.depth === 'all' || distance <= Number(node.depth)) node.total += count;
-        node = node.parent;
-      }
+      for (let node = add(path); node; node = node.parent) node.total += count;
     }
-    if (this.root !== root || this.anchor !== anchor) {
+    if (!this.expanded || this.anchor !== anchor) {
       this.expanded = new Set([...nodes.keys()].filter(path =>
-        path === '/' || path === anchor || anchor.startsWith(path + '/')));
+        path === '/' || path === anchor || anchor?.startsWith(path + '/')));
       this.focusPath = anchor;
     }
-    this.root = root;
     this.anchor = anchor;
     this.selected = selected;
     this.nodes = nodes;
     if (nodes.size) this.render(hadFocus);
     else this.tree.replaceChildren();
-    return !selected || selected === anchor || nodes.has(selected);
+    return !selected || nodes.has(selected);
   }
 
   render(restoreFocus) {
@@ -90,9 +81,7 @@ class AgentSessionFolderTree {
       count.className = 'agent-folder-count';
       const total = node.total;
       count.textContent = total;
-      const range = node.depth === 'all' ? 'including all subfolders' :
-        node.depth === '0' ? 'directly in this folder' : 'up to ' + node.depth + (node.depth === '1' ? ' level' : ' levels') + ' down';
-      count.title = total + ' matching session' + (total === 1 ? '' : 's') + ' ' + range;
+      count.title = total + ' matching session' + (total === 1 ? '' : 's') + ' including all subfolders';
       item.setAttribute('aria-description', count.title);
       line.append(toggle);
       line.insertAdjacentHTML('beforeend', current ? icon('folderOpen', 'agent-folder-current-icon') : icon('folder'));
@@ -106,7 +95,7 @@ class AgentSessionFolderTree {
       }
       return item;
     };
-    const root = build(this.nodes.get(this.root));
+    const root = build(this.nodes.get('/'));
     this.tree.replaceChildren(root);
     tabStop = tabStop || root;
     tabStop.tabIndex = 0;
