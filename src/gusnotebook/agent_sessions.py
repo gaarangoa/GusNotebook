@@ -6,7 +6,7 @@ responsible for restoring conversations. Mutations target the selected history.
 
 from collections import deque
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timezone
 from functools import lru_cache
 import json
 import logging
@@ -15,7 +15,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 import threading
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from .persistence import atomic_write
 from .agent_session_actions import codex_request
@@ -65,6 +65,10 @@ def message(record, provider):
         item = record.get('payload') or {}
         if not isinstance(item, dict) or item.get('type') != 'message' or item.get('channel') == 'analysis':
             return None
+    elif provider == 'pi':
+        if record.get('type') != 'message':
+            return None
+        item = record.get('message')
     else:
         if record.get('type') not in {'user', 'assistant'} or record.get('isSidechain'):
             return None
@@ -99,6 +103,8 @@ def file_metadata(provider, filename, modified, size):
                 return None
             row.update(id=meta.get('id') or meta.get('session_id'), cwd=meta.get('cwd'),
                        created=timestamp(meta.get('timestamp') or record.get('timestamp')))
+        elif provider == 'pi' and record.get('type') == 'session':
+            row.update(id=record.get('id'), cwd=record.get('cwd'), created=timestamp(record.get('timestamp')))
         elif provider == 'claude' and record.get('cwd'):
             if record.get('isSidechain'):
                 return None
@@ -108,6 +114,10 @@ def file_metadata(provider, filename, modified, size):
         text = message(record, provider)
         if not row['title'] and text and text['role'] == 'user':
             row['title'] = ' '.join(text['text'].split())[:180]
+    if provider == 'pi':
+        for record in (records(path, tail=True) if size > WINDOW else head):
+            if record.get('type') == 'session_info' and isinstance(record.get('name'), str) and record['name'].strip():
+                row['title'] = record['name'][:180]
     if provider == 'claude':
         custom_title = None
         for record in head + (list(records(path, tail=True)) if size > WINDOW else []):
@@ -203,12 +213,44 @@ class CodexHistory:
         return [row for row in rows.values() if row['id'] not in excluded], count > MAX_FILES
 
 
-class ClaudeHistory:
-    name = 'claude'
-    label = 'Claude'
-
+class JsonlHistory:
     def __init__(self, root):
         self.root = root
+
+    @staticmethod
+    def append(path, data):
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW)
+        try:
+            if os.write(fd, data) != len(data):
+                raise OSError('Incomplete session title write; refresh and retry.')
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+    def rows(self):
+        rows = []
+        count = 0
+        # Only top-level conversations, excluding Claude subagents.
+        for path in (self.root / self.directory).glob('*/*.jsonl'):
+            count += 1
+            if count > MAX_FILES:
+                break
+            try:
+                if path.is_symlink() or path.parent.is_symlink():
+                    continue
+                stat = path.stat()
+                row = file_metadata(self.name, str(path.resolve()), stat.st_mtime, stat.st_size)
+                if row:
+                    rows.append(row.copy())
+            except (OSError, ValueError, TypeError):
+                continue
+        return rows, count > MAX_FILES
+
+
+class ClaudeHistory(JsonlHistory):
+    name = 'claude'
+    label = 'Claude'
+    directory = 'projects'
 
     def checked_path(self, row):
         path = Path(row['_path'])
@@ -223,13 +265,7 @@ class ClaudeHistory:
         # Do not create a transcript if another process has already deleted it.
         data = ('\n' + json.dumps({'type': 'custom-title', 'customTitle': title,
                                    'sessionId': row['id']}) + '\n').encode()
-        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW)
-        try:
-            if os.write(fd, data) != len(data):
-                raise OSError('Incomplete session title write; refresh and retry.')
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+        self.append(path, data)
 
     def delete(self, row):
         path = self.checked_path(row)
@@ -241,22 +277,31 @@ class ClaudeHistory:
             shutil.rmtree(children)
         path.unlink()
 
-    def rows(self):
-        rows = []
-        count = 0
-        # Only top-level conversations, not projects/*/<id>/subagents/*.jsonl.
-        for path in (self.root / 'projects').glob('*/*.jsonl'):
-            count += 1
-            if count > MAX_FILES:
-                break
-            try:
-                stat = path.stat()
-                row = file_metadata(self.name, str(path.resolve()), stat.st_mtime, stat.st_size)
-                if row:
-                    rows.append(row.copy())
-            except (OSError, ValueError, TypeError):
-                continue
-        return rows, count > MAX_FILES
+
+class PiHistory(JsonlHistory):
+    name = 'pi'
+    label = 'Pi'
+    directory = 'sessions'
+
+    def checked_path(self, row):
+        path = Path(row['_path'])
+        if (path.resolve().parent.parent != (self.root / self.directory).resolve() or
+                not path.name.endswith('_' + row['id'] + '.jsonl') or path.is_symlink() or not path.is_file()):
+            raise ValueError('Saved session is outside the Pi history directory.')
+        return path
+
+    def rename(self, row, title):
+        path = self.checked_path(row)
+        # Pi's append-only history is a tree. Keep the current branch intact.
+        last = next((item for item in reversed(list(records(path, tail=True))) if item.get('id')), None)
+        if not last or last.get('type') == 'session':
+            raise ValueError('Cannot identify the last Pi session entry.')
+        entry = dict(type='session_info', id=uuid4().hex[:8], parentId=last['id'],
+                     timestamp=datetime.now(timezone.utc).isoformat(), name=title)
+        self.append(path, ('\n' + json.dumps(entry) + '\n').encode())
+
+    def delete(self, row):
+        self.checked_path(row).unlink()
 
 
 class AgentSessions:
@@ -265,6 +310,7 @@ class AgentSessions:
         self.providers = providers if providers is not None else [
             CodexHistory(Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex').expanduser().resolve()),
             ClaudeHistory(Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude').expanduser().resolve()),
+            PiHistory(self.state.parent / 'pi'),
         ]
         self.lock = threading.RLock()
         try:
@@ -303,7 +349,7 @@ class AgentSessions:
                 if cwd not in folders and not (children and cwd.is_relative_to(folders[-1])):
                     continue
                 key = provider.name + ':' + row['id']
-                rows[key] = {**row, 'available': available, 'manageable': available or provider.name == 'claude',
+                rows[key] = {**row, 'available': available, 'manageable': available or provider.name in {'claude', 'pi'},
                              'project': self.bindings.get(key), 'relative_folder': os.path.relpath(cwd, folder)}
         return dict(folder=str(folder), sessions=sorted(rows.values(), key=lambda r: r['updated'], reverse=True),
                     providers=providers, truncated=truncated)

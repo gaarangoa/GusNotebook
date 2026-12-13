@@ -350,6 +350,7 @@
               title="Agent provider for the next session">
         <option value="claude">Claude</option>
         <option value="codex">Codex</option>
+        <option value="pi">Pi</option>
       </select>
       <button class="term-btn" onclick="openSelectedAgent()"
               title="New agent session in the directory shown in Files"><span data-icon="agent"></span>Agent</button>
@@ -363,7 +364,7 @@
     <div id="terminal-stack">
       <div class="term-empty" id="term-empty">
         <div class="big">No session open</div>
-        <div>Choose Claude or Codex, then use <code>Agent</code>; use
+        <div>Choose Claude, Codex or Pi and click <code>Agent</code>. Use
              <code>Terminal</code> for a plain shell. All start in the
              directory shown in Files.</div>
       </div>
@@ -671,6 +672,7 @@
       <button id="settings-appearance-tab" role="tab" aria-controls="settings-appearance" aria-selected="true" onclick="settingsSection('appearance')"><span data-icon="sun"></span>Appearance</button>
       <button id="settings-notebook-tab" role="tab" aria-controls="settings-notebook" aria-selected="false" tabindex="-1" onclick="settingsSection('notebook')"><span data-icon="notebook"></span>Notebook</button>
       <button id="settings-agents-tab" role="tab" aria-controls="settings-agents" aria-selected="false" tabindex="-1" onclick="settingsSection('agents')"><span data-icon="agent"></span>Agents</button>
+      <button id="settings-pi-tab" role="tab" aria-controls="settings-pi" aria-selected="false" tabindex="-1" onclick="settingsSection('pi')"><span data-icon="pi"></span>Pi</button>
     </div>
     <div class="mbody">
       <div id="settings-error" class="environment-error" role="alert" hidden></div>
@@ -696,9 +698,45 @@ results = pd.read_csv(<span class="sample-string">"data.csv"</span>)</pre><p>Rea
       </section>
       <section id="settings-agents" role="tabpanel" aria-labelledby="settings-agents-tab" hidden>
         <h2>Agent instructions</h2><p class="settings-intro">These settings apply when you start a new agent terminal.</p>
-        <div class="field"><label for="set-claude">Instructions for Claude and Codex <span class="optional">(optional)</span></label><textarea id="set-claude" rows="5" placeholder="For example: document assumptions and keep analysis code in the notebook."></textarea><div class="fhelp">Workspaces can add their own instructions in Sessions.</div></div>
+        <div class="field"><label for="set-claude">Instructions for Claude, Codex and Pi <span class="optional">(optional)</span></label><textarea id="set-claude" rows="5" placeholder="For example: document assumptions and keep analysis code in the notebook."></textarea><div class="fhelp">Workspaces can add their own instructions in Sessions.</div></div>
         <details class="settings-details"><summary>How instructions are applied</summary><p>New agent terminals receive these instructions at launch. Existing terminals keep their original instructions. GusNotebook passes the instructions directly to the agent; it does not create CLAUDE.md or AGENTS.md in your project.</p></details>
         <details class="settings-details"><summary>Claude permissions and advanced rules</summary><p class="settings-intro">Choose actions to restrict in new Claude terminals. Nothing is blocked by default.</p><div class="rlist" id="set-restrict"></div><div class="field"><label for="set-restrict-extra">Additional deny rules</label><textarea id="set-restrict-extra" spellcheck="false" rows="3" placeholder="One rule per line, for example Read(**/secrets/**)"></textarea></div><p>Claude Code enforces these rules. Workspace rules are added to them. Rules match command patterns; they are not a sandbox.</p></details>
+      </section>
+      <section id="settings-pi" role="tabpanel" aria-labelledby="settings-pi-tab" hidden>
+        <h2>Local models with Pi</h2>
+        <p class="settings-intro">Pi runs tools on the GusNotebook computer. Prompts and notebook context go to the OpenAI-compatible server you choose. Changes apply to new Pi terminals.</p>
+        <div class="field">
+          <label for="set-pi-url">Server base URL</label>
+          <div class="row">
+            <input id="set-pi-url" type="text" spellcheck="false" placeholder="http://127.0.0.1:11434/v1" oninput="resetPiModels(true)">
+            <button class="btn" id="pi-find" onclick="findPiModels()">Find models</button>
+          </div>
+          <div class="fhelp" role="status" id="pi-status"></div>
+        </div>
+        <div class="settings-grid">
+          <div class="field">
+            <label id="pi-model-label" for="set-pi-model">Model ID</label>
+            <select id="pi-model-list" hidden aria-labelledby="pi-model-label" onchange="pickPiModel()"></select>
+            <input id="set-pi-model" type="text" spellcheck="false" placeholder="qwen2.5-coder:7b">
+            <div class="fhelp">Choose a model that supports tool calling.</div>
+          </div>
+          <div class="field">
+            <label for="set-pi-window">Context window (tokens)</label>
+            <input id="set-pi-window" type="number" min="4096" max="2097152" step="1">
+            <div class="fhelp">Match the context size set on your server.</div>
+          </div>
+        </div>
+        <div class="field">
+          <label for="set-pi-key">Server API key <span class="optional">(optional)</span></label>
+          <input id="set-pi-key" type="password" autocomplete="off" oninput="resetPiModels()" placeholder="Leave blank for servers without authentication">
+          <div class="fhelp">Kept in memory for this URL until GusNotebook stops.</div>
+        </div>
+        <details id="pi-setup" class="settings-details">
+          <summary id="pi-installed"></summary>
+          <p>Install <a href="https://pi.dev/" target="_blank" rel="noopener noreferrer">Pi</a> on the computer running GusNotebook. Use the standalone installer or run this command with Node.js 22.19 or later. Restart GusNotebook if you changed its PATH.</p>
+          <p><code>npm install -g --ignore-scripts @earendil-works/pi-coding-agent</code></p>
+          <p>Use <code>http://127.0.0.1:11434/v1</code> for Ollama or <code>http://127.0.0.1:1234/v1</code> for LM Studio. For another computer, replace 127.0.0.1 with its reachable hostname or IP address.</p>
+        </details>
       </section>
       <div class="llm-hidden" hidden>
         <select id="set-model" onchange="pickModel(this.value)"></select><input id="set-model-custom" type="text">
@@ -740,9 +778,9 @@ results = pd.read_csv(<span class="sample-string">"data.csv"</span>)</pre><p>Rea
       <div class="field">
         <label for="skill-scope">Include when checked</label>
         <select id="skill-scope">
-          <option value="agents">Claude and Codex</option>
-          <option value="agents-inline">Claude, Codex and inline AI</option>
-          <option value="project">Claude and Codex in linked projects only</option>
+          <option value="agents">Claude, Codex and Pi</option>
+          <option value="agents-inline">Agents and inline AI</option>
+          <option value="project">Claude, Codex and Pi in linked projects only</option>
         </select>
       </div>
 
@@ -782,8 +820,7 @@ results = pd.read_csv(<span class="sample-string">"data.csv"</span>)</pre><p>Rea
         <div class="fhelp">
           Added to the app-wide instructions in <b>⚙ Settings</b>, for this
           session only — a session is a project, and a project's rules aren't
-          every project's. Applies to <b>new</b> Claude and Codex terminals: the
-          instructions are fixed when the session launches.
+          every project's. Changes apply to <b>new</b> Claude, Codex and Pi terminals.
         </div>
       </div>
 

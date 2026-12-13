@@ -665,9 +665,9 @@ def main():
         pg.evaluate("closeTerminal(terms[2].id)")
         pg.wait_for_function("terms.length === 2", timeout=20000)
 
-        check("agent provider picker offers both CLIs",
+        check("agent provider picker offers all three CLIs",
               pg.locator("#agent-kind option").all_text_contents(),
-              ["Claude", "Codex"])
+              ["Claude", "Codex", "Pi"])
         if shutil.which("codex"):
             pg.select_option("#agent-kind", "codex")
             pg.get_by_role("button", name="New agent session in the directory shown in Files", exact=True).click()
@@ -1042,6 +1042,7 @@ def main():
             f"currentSession && currentSession !== {json.dumps(first_session)}",
             timeout=30000)
         check("a new session starts empty", pg.evaluate("tabs.length"), 0)
+        expect(pg).to_have_title("Second")
         check("rooted where the panel was", pg.evaluate("fileState.path"),
               str(FIX.resolve()))
         go_to(pg, DEEP)
@@ -1077,14 +1078,22 @@ def main():
         peer.wait_for_function("booted", timeout=30000)
         check("a second window restores the requested session",
               peer.evaluate("currentSession"), first_session)
+        first_title = sess[first_session]["name"]
+        expect(peer).to_have_title(first_title)
         peer.evaluate(f"switchSession({json.dumps(second)})")
         peer.wait_for_function(
             f"currentSession === {json.dumps(second)}", timeout=30000)
+        expect(peer).to_have_title("Second")
+        post(f"/api/sessions/{second}", {"name": "Review & QA"})
+        expect(peer).to_have_title("Review & QA")
+        expect(pg).to_have_title("Review & QA")
         peer.evaluate(f"switchSession({json.dumps(first_session)})")
         peer.wait_for_function(
             f"currentSession === {json.dumps(first_session)}", timeout=30000)
         check("the original window remains independent",
               pg.evaluate("currentSession"), second)
+        expect(peer).to_have_title(first_title)
+        expect(pg).to_have_title("Review & QA")
         peer.close()
 
         pg.evaluate(f"switchSession({json.dumps(first_session)})")

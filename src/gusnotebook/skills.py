@@ -3,7 +3,7 @@
 A skill is one directory holding a `SKILL.md`: YAML front matter (`name`,
 `description`, optional `scope`) and a Markdown body. The same file serves three purposes:
 
-  * **Claude and Codex** — `prompt_context()` reads the skills checked in
+  * **Claude, Codex and Pi** — `prompt_context()` reads the skills checked in
     this workspace each time the user submits a prompt. Skills can also be
     limited to linked projects or shared with inline AI cell generation.
   * **Claude commands** — `plugin_args()` provides the native slash commands.
@@ -253,7 +253,7 @@ def inline_context(enabled):
     return context
 
 
-def prompt_context(enabled, *, scopes=AGENT_SCOPES):
+def prompt_context(enabled, *, scopes=AGENT_SCOPES, compact=False):
     """Read only the selected skills, in selection order, for this turn."""
     selected = _selected(enabled, scopes)
     if not selected:
@@ -264,14 +264,20 @@ def prompt_context(enabled, *, scopes=AGENT_SCOPES):
     # Reserve a reference for every file before filling in complete bodies.
     # A large early selection must not silently displace later skills.
     parts = [f"\nRead the selected skill {s['id']} from {s['path']}\n" for s in selected]
-    remaining = MAX_CONTEXT_CHARS - len(start) - len(end) - sum(map(len, parts))
+    if compact:
+        # Give small models enough information to load longer workflows on
+        # demand, leaving room for the user's notebook and tool responses.
+        parts = [f"\n{s['name']}: {s['description'][:160]} Read {s['path']} when relevant.\n"
+                 for s in selected]
+    limit = 4096 if compact else MAX_CONTEXT_CHARS
+    remaining = limit - len(start) - len(end) - sum(map(len, parts))
     for i, skill in enumerate(selected):
         block = f"\n## {skill['name']}\n"
         if skill["description"]:
             block += skill["description"] + "\n"
         block += _agent_body(skill) + "\n"
         extra = len(block) - len(parts[i])
-        if extra <= remaining:
+        if extra <= remaining and (not compact or len(block) <= 800):
             parts[i] = block
             remaining -= extra
     return start + "".join(parts) + end

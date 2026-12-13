@@ -13,6 +13,7 @@ AI gateway as Help.
 import json
 import os
 import re
+import shutil
 import tempfile
 import threading
 from pathlib import Path
@@ -20,7 +21,7 @@ from pathlib import Path
 from flask import current_app, has_app_context
 from werkzeug.local import LocalProxy
 
-from . import paths
+from . import paths, pi_agent
 
 SETTINGS_PATH = LocalProxy(lambda: paths.state("settings.json"))
 
@@ -39,6 +40,7 @@ KNOWN_MODELS = [
 ]
 
 DEFAULTS = {
+    **pi_agent.DEFAULTS,
     "inline_llm_model": os.environ.get("INLINE_LLM_MODEL", "DeepSeek-V4-Pro"),
     "inline_llm_temperature": 0.0,
     "inline_llm_max_tokens": 1200,
@@ -110,6 +112,15 @@ def load_settings():
     return s
 
 
+def pi_key(url, value=KEY_MASK):
+    """A session-only bearer token is valid for exactly one model server."""
+    if value == KEY_MASK:
+        return _memory().get("pi_key", {}).get(url, "")
+    if not isinstance(value, str) or not value.isascii() or not value.isprintable():
+        raise ValueError("Enter a valid Pi API key.")
+    return value
+
+
 def save_settings(updates):
     """Merge `updates` into settings.json. Returns the new settings.
 
@@ -129,6 +140,9 @@ def save_settings(updates):
         on_disk = dict(current)
         on_disk.pop("gateway_key", None)      # decided below, never carried over
         on_disk.update(incoming)
+        pi_agent.validate(on_disk)
+        url = on_disk["pi_base_url"]
+        key_for_pi = pi_key(url, (updates or {}).get("pi_api_key", KEY_MASK))
 
         if "gateway_key" in incoming:
             key = incoming["gateway_key"]
@@ -161,6 +175,7 @@ def save_settings(updates):
             # Settings may hold a credential: readable by this user only.
             os.chmod(tmp, 0o600)
             os.replace(tmp, str(SETTINGS_PATH))
+            _memory()["pi_key"] = {url: key_for_pi}
         finally:
             if os.path.exists(tmp):
                 os.unlink(tmp)
@@ -179,7 +194,9 @@ def settings_view():
     url, key, source = gateway_config(with_source=True)
     safe = dict(s)
     safe["gateway_key"] = KEY_MASK if s.get("gateway_key") else ""
+    safe["pi_api_key"] = KEY_MASK if pi_key(s["pi_base_url"]) else ""
     return {
+        "pi_installed": bool(shutil.which("pi")),
         "settings": safe,
         "models": KNOWN_MODELS,
         # The restriction presets, so the modal and the per-session editor build

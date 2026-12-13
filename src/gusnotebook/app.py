@@ -1,7 +1,7 @@
-"""GusNotebook — notebooks plus embedded Claude Code and Codex terminals.
+"""GusNotebook — notebooks plus embedded Claude Code, Codex and Pi terminals.
 
 Left pane: tabs — notebooks (each with its own kernel and interpreter), text
-files, images. Right pane: Claude Code or Codex PTYs, opened on demand and rooted
+files, images. Right pane: agent and shell PTYs, opened on demand and rooted
 wherever you ask, so code an agent writes lands directly in the notebook.
 
 Run it with `gusnotebook` in the directory you want to work in. That directory
@@ -32,7 +32,7 @@ from . import files
 from .document_formats import notebook_format, same_notebook_format
 from . import llm
 from . import notebook as notebook_mod
-from . import paths
+from . import paths, pi_agent
 from . import preview
 from . import sessions as sessions_mod
 from . import skills as skills_mod
@@ -1582,7 +1582,7 @@ def api_set_prompt():
         sync_terminal_project(running, body.get("cwd"))
     native_id = body.get("session_id") or body.get("thread_id")
     from .agent_sessions import valid_id
-    if running and running.kind in {"claude", "codex"} and valid_id(native_id):
+    if running and running.kind in terminals.AGENT_KINDS and valid_id(native_id):
         try:
             runtime().agent_sessions.remember(running.kind, native_id, running.project)
             running.agent_session = native_id
@@ -1600,7 +1600,8 @@ def api_set_prompt():
         runtime().history.begin(session.id, terminal, body["prompt"], session.tabs)
         record_focused_history("request", context={**context, "prompt": body["prompt"]})
     scopes = skills_mod.SCOPES if getattr(running, "project", None) else skills_mod.AGENT_SCOPES
-    return jsonify(status="ok", skill_context=skills_mod.prompt_context(session.enabled_skills, scopes=scopes))
+    return jsonify(status="ok", skill_context=skills_mod.prompt_context(
+        session.enabled_skills, scopes=scopes, compact=bool(running and running.kind == "pi")))
 
 
 @routes.route("/api/history")
@@ -2219,7 +2220,7 @@ def api_terminals():
 def api_new_terminal():
     """Open a session in the file browser's folder.
 
-    `kind` picks what runs: "shell", "codex", or Claude Code (the default).
+    `kind` picks what runs: shell, Pi, Codex, or Claude Code (the default).
     """
     body = request.get_json(silent=True) or {}
     with runtime().agent_sessions.lock:
@@ -2228,7 +2229,7 @@ def api_new_terminal():
 
 def new_terminal(body):
     # This session's own instructions and restrictions, on top of the app-wide
-    # ones. Both agents receive the instructions at launch. Claude also receives
+    # ones. All agents receive the instructions at launch. Claude also receives
     # its native deny rules, which are fixed when the process starts.
     cur = request_session()
     cwd = body.get("cwd") or (cur.root if cur else None) or str(Path(doc_key()).parent)
@@ -2257,7 +2258,10 @@ def new_terminal(body):
                 raise ValueError("Saved conversation is outside its linked project.")
             if not Path(cwd).resolve().is_relative_to(Path(project["path"]).resolve()):
                 cwd = project["path"]
-            instructions = (instructions or "") + "\n" + instructions_for(project).replace("`gusnb", "`" + terminals.nb_command())
+            # Pi receives live project rules via the prompt hook. Don't spend
+            # its smaller context window on a second copy at launch.
+            if body.get("kind") != "pi":
+                instructions = (instructions or "") + "\n" + instructions_for(project).replace("`gusnb", "`" + terminals.nb_command())
             environment = project.get("environment") or {}
             python = environment.get("python") if environment.get("runner") == "uv" else None
         s = terms.create(str(files.normalize(cwd)),
@@ -2268,6 +2272,8 @@ def new_terminal(body):
                          label=body.get("label") or (saved['title'][:60] if resume else project["name"] if project_id else None),
                          python=python,
                          workspace=cur.id if cur else None, project=project_id)
+    except pi_agent.SetupRequired as e:
+        return jsonify(error=str(e), code="pi_setup"), 400
     except (ValueError, OSError) as e:
         return jsonify({"error": str(e)}), 400
     store.add_terminal(s.id, cur.id if cur else None)
@@ -2366,14 +2372,32 @@ def api_settings():
 @routes.route("/api/settings", methods=["POST"])
 def api_save_settings():
     body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return jsonify(error="Expected a settings object."), 400
     before = agent_preferences(request_session())
-    llm.save_settings(body)
+    try:
+        llm.save_settings(body)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
     after = agent_preferences(request_session())
     if before != after:
         record_focused_history("settings", context={"actor": "User"},
                                preferences_before=before, preferences=after,
                                summary="Workspace agent preferences updated (for new terminals)")
     return jsonify(llm.settings_view())
+
+
+@routes.post("/api/pi/models")
+def api_pi_models():
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return jsonify(error="Expected Pi server settings."), 400
+    try:
+        url = pi_agent.base_url(body.get("pi_base_url"))
+        key = llm.pi_key(url, body.get("pi_api_key", llm.KEY_MASK))
+        return jsonify(models=pi_agent.list_models(url, key))
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
 
 
 # --- Skills: instructions for agents and optional notebook snippets ---

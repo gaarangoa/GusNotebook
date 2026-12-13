@@ -1,6 +1,6 @@
 """Agent and shell terminal sessions — several at once, each rooted somewhere.
 
-A session is a PTY running Claude Code, Codex, or a shell with a working
+A session is a PTY running Claude Code, Codex, Pi, or a shell with a working
 directory of its own. Sessions live here rather than inside a WebSocket handler
 so that:
 
@@ -14,7 +14,7 @@ Nothing starts a session implicitly: the notebook opens with no terminal, and
 the user asks for one.
 
 What an agent session is launched with is decided in one place, `command_for`.
-Both agents receive standing instructions and a hook for selected skills and the
+All agents receive standing instructions and a hook for selected skills and the
 current target. Claude also receives the gateway credential, slash commands, and the user's
 Claude-specific **restrictions** — see RESTRICTION_RULES.
 """
@@ -36,7 +36,7 @@ import termios
 import threading
 from collections import deque
 
-from . import bus, environments, shell_startup
+from . import bus, environments, pi_agent, shell_startup
 
 # Scrollback kept per session so a reattaching client sees recent history.
 # Agent TUIs redraw on resize, so this only has to cover a screen or
@@ -44,6 +44,7 @@ from . import bus, environments, shell_startup
 BUFFER_BYTES = 256 * 1024
 
 CLAUDE_COMMAND = ["claude", "--dangerously-skip-permissions"]
+AGENT_KINDS = {"claude", "codex", "pi"}
 
 # Match Claude's unattended terminal workflow without editing global settings.
 # Hook trust bypass applies to all enabled hooks, including project/user hooks.
@@ -258,18 +259,25 @@ def restriction_note(restrictions):
 
 
 def command_for(kind, instructions=None, restrictions=None, resume=None):
-    """argv for a session kind: shell, Claude, or Codex.
+    """argv for a session kind: shell, Claude, Codex, or Pi.
 
-    Both agents get the workspace's standing instructions and current-target
+    All agents get the workspace's standing instructions and current-target
     context. Claude also gets the skills plugin and its native deny rules.
     Assembled here so every launch path behaves the same way.
     """
     if resume:
         from .agent_sessions import valid_id
-        if kind not in {"claude", "codex"} or not valid_id(resume):
+        if kind not in AGENT_KINDS or not valid_id(resume):
             raise ValueError("Invalid agent session to resume")
     if kind == "shell":
         return list(SHELL_COMMAND)
+    if kind == "pi":
+        from . import llm
+        args = pi_agent.command(llm.load_settings(), resume)
+        prompt = system_prompt_file(instructions)
+        if prompt:
+            args += ["--append-system-prompt", prompt]
+        return args
     if kind == "codex":
         if not shutil.which(CODEX_COMMAND[0]):
             raise ValueError("Codex CLI is not installed or is not on PATH")
@@ -553,6 +561,8 @@ class Session:
             self.kind = "shell"
         elif executable == os.path.basename(CODEX_COMMAND[0]):
             self.kind = "codex"
+        elif executable == "pi":
+            self.kind = "pi"
         else:
             self.kind = "claude"
         self.label = label or os.path.basename(self.cwd.rstrip("/")) or "/"
@@ -595,7 +605,15 @@ class Session:
         is_shell = self.kind == "shell"
         if self.kind == "claude":
             extra_env.update(bedrock_env())
+        elif self.kind == "pi":
+            from . import llm
+            settings = llm.load_settings()
+            extra_env.update(pi_agent.environment(settings, llm.pi_key(settings["pi_base_url"]),
+                                                  focus_hook_file(stable=True)))
         child_env = {**os.environ, **extra_env, "TERM": "xterm-256color"}
+        if self.kind == "pi":
+            # The history adapter only reads our private Pi agent directory.
+            child_env.pop("PI_CODING_AGENT_SESSION_DIR", None)
         from flask import current_app, has_app_context
         if has_app_context() and "gusnotebook" in current_app.extensions:
             child_env = current_app.extensions["gusnotebook"].git.auth.environment(child_env)
@@ -727,7 +745,7 @@ class Session:
         The settings file names the hook script, so that goes too: a stray
         executable in /tmp is worse litter than a stray JSON file.
         """
-        for flag in ("--append-system-prompt-file", "--settings", "--plugin-dir"):
+        for flag in ("--append-system-prompt-file", "--append-system-prompt", "--settings", "--plugin-dir"):
             try:
                 i = self.command.index(flag)
             except ValueError:

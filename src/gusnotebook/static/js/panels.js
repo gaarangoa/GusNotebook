@@ -33,8 +33,8 @@ function renderSkills() {
               onclick="deleteSkill(this.closest('.skill-row').dataset.skill)">${icon('trash')}</button>
     </div>`;
   const groups = [
-    ['agents', 'Claude and Codex'],
-    ['agents-inline', 'Claude, Codex and inline AI'],
+    ['agents', 'Claude, Codex and Pi'],
+    ['agents-inline', 'Agents and inline AI'],
     ['project', 'Linked project agents only'],
   ];
   document.getElementById('skill-list').innerHTML = groups.map(([scope, label]) => {
@@ -266,6 +266,7 @@ async function loadSessions() {
 
 function renderSessions() {
   const cur = sessionList.find(s => s.current);
+  document.title = cur?.name || 'GusNotebook';
   document.querySelector('#sessions .strip-head').title = cur ? `Current session: ${cur.name}` : 'Sessions';
   document.getElementById('session-list').innerHTML = sessionList.map(s => {
     const status = `${s.tabs.length} tabs · ${s.kernels || 0} kernels · ${s.terminals_live || 0} terminals`;

@@ -5,7 +5,7 @@ window.AgentHistory = (() => {
   const isOpen = () => el('back').classList.contains('on');
   const error = message => { el('error').textContent = message; el('error').hidden = !message; };
   const date = seconds => seconds ? new Date(seconds * 1000).toLocaleString() : 'Date unavailable';
-  const providerName = row => row.provider === 'codex' ? 'Codex' : row.provider === 'claude' ? 'Claude' : row.provider;
+  const providerName = row => row.provider.charAt(0).toUpperCase() + row.provider.slice(1);
   const folderName = path => path.slice(path.lastIndexOf('/') + 1) || '/';
   let activeFolder = null;
   let chosenDepth = null;

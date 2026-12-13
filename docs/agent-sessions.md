@@ -2,7 +2,7 @@
 
 Use the small **Agent sessions** history button beside **Agent** and **Terminal**.
 The picker opens with sessions saved directly in the folder shown in **Files**.
-Choose **All sessions** to see saved Claude and Codex conversations across the
+Choose **All sessions** to see saved Claude, Codex and Pi conversations across the
 computer running GusNotebook, or select another folder in the machine-wide tree.
 An open-folder icon marks the current Files folder when it appears in the tree.
 Sessions from other folders show a folder tag. Open **History** to see a
@@ -43,11 +43,13 @@ Codex management requires a CLI version supporting `thread/name/set` and
 `thread/delete`; update the CLI if it reports an unsupported action. Claude titles
 use its native `custom-title` metadata records. These actions make no model requests.
 
-Claude and Codex are supported, including conversations started in their own
-CLIs outside GusNotebook. These are the histories of the user running
-GusNotebook, on that computer. In a remote workspace, the list comes from the
-remote computer. Other providers need a native-history adapter; they are not
-automatically discovered yet.
+Claude and Codex include conversations started in their own CLIs outside
+GusNotebook. Pi uses a private agent directory under the GusNotebook state
+directory (`pi/sessions` for conversations). Your usual `~/.pi/agent` stays
+separate. Pi renames append a native `session_info` entry. Resuming a Pi
+conversation uses the model server currently selected in **Settings → Pi**,
+which can receive earlier messages. In a remote workspace, the list comes
+from the computer running GusNotebook.
 
 GusNotebook reads Codex's `CODEX_HOME` (default `~/.codex`) and Claude's
 `CLAUDE_CONFIG_DIR` (default `~/.claude`). Listing and previewing are read-only
@@ -59,7 +61,8 @@ Lists are paginated, and any discovery limit is shown in the dialog.
 
 New and resumed agent terminals run without command approval prompts: Claude
 uses `--dangerously-skip-permissions`, and Codex bypasses command approvals,
-sandboxing, and trust prompts for all enabled hooks. Agents have the host user's
+sandboxing, and trust prompts for all enabled hooks. Pi runs its built-in
+file and shell tools directly. Agents have the host user's
 filesystem and command access; project `data/access.yaml` rules still apply as
 a data-use policy. These options affect GusNotebook launches, without changing
 the agents' global configuration. After updating GusNotebook, restart the app

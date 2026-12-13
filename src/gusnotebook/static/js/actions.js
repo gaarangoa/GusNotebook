@@ -721,7 +721,7 @@ let settingsAppearance = null;
 let settingsOpener = null;
 let settingsSaving = false;
 function settingsSection(name) {
-  for (const section of ['appearance', 'notebook', 'agents']) {
+  for (const section of ['appearance', 'notebook', 'agents', 'pi']) {
     const chosen = name === section;
     document.getElementById('settings-' + section).hidden = !chosen;
     const button = document.getElementById('settings-' + section + '-tab');
@@ -738,7 +738,61 @@ function previewAppearance() {
     ...(size ? {fontSize: Number(size)} : {})}, false);
 }
 
-async function openSettings() {
+let piLookup = 0;
+function resetPiModels(serverChanged = false) {
+  ++piLookup;
+  if (serverChanged) document.getElementById('set-pi-key').value = '';
+  document.getElementById('pi-model-list').hidden = true;
+  document.getElementById('set-pi-model').hidden = false;
+  document.getElementById('pi-model-label').htmlFor = 'set-pi-model';
+  document.getElementById('pi-find').disabled = false;
+  document.getElementById('pi-status').textContent = 'Use localhost or a network address reachable from GusNotebook. Include the API path, usually /v1.';
+}
+
+function pickPiModel() {
+  const input = document.getElementById('set-pi-model');
+  input.value = document.getElementById('pi-model-list').value;
+  if (!input.value) {
+    resetPiModels();
+    input.focus();
+  }
+}
+
+async function findPiModels() {
+  const request = ++piLookup;
+  const button = document.getElementById('pi-find');
+  const status = document.getElementById('pi-status');
+  const input = document.getElementById('set-pi-model');
+  const select = document.getElementById('pi-model-list');
+  button.disabled = true;
+  status.textContent = 'Checking the model server…';
+  try {
+    const {models} = await api('/api/pi/models', {method: 'POST', body: JSON.stringify({
+      pi_base_url: document.getElementById('set-pi-url').value.trim(),
+      pi_api_key: document.getElementById('set-pi-key').value.trim(),
+    })});
+    if (request !== piLookup) return;
+    if (!models.length) {
+      resetPiModels();
+      status.textContent = 'No models reported. Load a model on the server or enter its ID below.';
+      return;
+    }
+    select.replaceChildren(...models.map(id => new Option(id, id)), new Option('Enter ID manually…', ''));
+    select.value = models.includes(input.value) ? input.value : models[0];
+    input.value = select.value;
+    input.hidden = true;
+    select.hidden = false;
+    document.getElementById('pi-model-label').htmlFor = 'pi-model-list';
+    status.textContent = models.length === 1 ? 'Found one model.' : `Found ${models.length} models. Choose one below.`;
+    select.focus();
+  } catch (err) {
+    if (request === piLookup) status.textContent = errText(err) + ' You can also enter a model ID manually.';
+  } finally {
+    if (request === piLookup) button.disabled = false;
+  }
+}
+
+async function openSettings(section = 'appearance') {
   if (settingsSaving || document.getElementById('settings-back').classList.contains('on')) return;
   settingsOpener = document.activeElement;
   const back = document.getElementById('settings-back');
@@ -771,6 +825,14 @@ async function openSettings() {
   document.getElementById('set-fold-focus').checked = foldOpenOnFocus;
   document.getElementById('set-fold-lines').value = codeFoldLines;
   document.getElementById('set-claude').value = s.claude_instructions || '';
+  resetPiModels();
+  document.getElementById('set-pi-url').value = s.pi_base_url;
+  document.getElementById('set-pi-model').value = s.pi_model;
+  document.getElementById('set-pi-window').value = s.pi_context_window;
+  document.getElementById('set-pi-key').value = s.pi_api_key;
+  document.getElementById('pi-setup').open = !data.pi_installed;
+  document.getElementById('pi-installed').textContent = data.pi_installed
+    ? 'Pi CLI found · Setup guide' : 'Pi CLI missing · Installation and setup';
 
   // The presets come on this same response, so no second round trip here.
   restrictionPresets = settingsData.restrictions || [];
@@ -817,9 +879,9 @@ async function openSettings() {
   document.getElementById('set-markdown-style').value = settingsAppearance.markdownStyle;
   document.getElementById('set-markdown-colors').value = settingsAppearance.markdownColors;
   document.getElementById('settings-error').hidden = true;
-  settingsSection('appearance');
+  settingsSection(section);
   back.classList.add('on');
-  document.getElementById('settings-appearance-tab').focus();
+  document.getElementById('settings-' + section + '-tab').focus();
 }
 
 /** Selecting a listed model clears the free-text box, and vice versa. */
@@ -829,6 +891,8 @@ function pickModel(value) {
 
 function closeSettings() {
   if (settingsSaving) return;
+  ++piLookup;
+  document.getElementById('set-pi-key').value = '';
   if (settingsAppearance) AppAppearance.update(settingsAppearance, false);
   settingsAppearance = null;
   document.getElementById('settings-back').classList.remove('on');
@@ -847,6 +911,10 @@ async function saveSettings() {
     inline_llm_max_tokens:
       parseInt(document.getElementById('set-max-tokens').value, 10) || 1200,
     claude_instructions: document.getElementById('set-claude').value,
+    pi_base_url: document.getElementById('set-pi-url').value.trim(),
+    pi_model: document.getElementById('set-pi-model').value.trim(),
+    pi_context_window: Number(document.getElementById('set-pi-window').value),
+    pi_api_key: document.getElementById('set-pi-key').value.trim(),
     claude_restrictions: collectRestrictions(
       document.getElementById('set-restrict'),
       document.getElementById('set-restrict-extra')),
@@ -882,7 +950,7 @@ async function saveSettings() {
     flash(hasRestrictions(body.claude_restrictions)
       ? 'Saved — restrictions apply to new Claude terminals, not ones already open'
       : body.claude_instructions.trim()
-        ? 'Saved — new Claude and Codex agents will use these instructions'
+        ? 'Saved — new agent terminals will use these instructions'
         : LLM_SETTINGS_HIDDEN
           ? 'Saved'
           : 'Inline LLM → ' + body.inline_llm_model);

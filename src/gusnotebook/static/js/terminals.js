@@ -1,4 +1,4 @@
-/* The Claude Code / Codex / shell terminals, the column layout, and splitter.
+/* The Claude Code / Codex / Pi / shell terminals, the column layout, and splitter.
  *
  * Last, because bootTerminals() runs on parse like boot() does, and the
  * splitter's mousedown handler needs #splitter to already be in the document. */
@@ -23,9 +23,11 @@ document.fonts.load('12px "IBM Plex Mono"').then(fonts => {
 
 const AGENT_KIND_KEY = 'gusnotebook-agent-kind';
 
+const agentIcons = new Map([['claude', 'agent'], ['codex', 'code'], ['pi', 'pi']]);
+
 function terminalFontSize(kind) {
   const size = AppAppearance.get().fontSize;
-  return kind === 'claude' || kind === 'codex' ? Math.max(10, size - 1) : size;
+  return agentIcons.has(kind) ? Math.max(10, size - 1) : size;
 }
 
 function rememberAgentKind() {
@@ -36,7 +38,7 @@ function rememberAgentKind() {
 function restoreAgentKind() {
   let kind = 'claude';
   try { kind = localStorage.getItem(AGENT_KIND_KEY) || kind; } catch (e) {}
-  if (kind === 'claude' || kind === 'codex') {
+  if (agentIcons.has(kind)) {
     document.getElementById('agent-kind').value = kind;
   }
 }
@@ -54,7 +56,7 @@ function renderTermTabs() {
   document.getElementById('term-tabs').innerHTML = visible.map(t => `
     <div role="tab" data-kind="${escapeAttr(t.kind)}" tabindex="${t.id === activeTerm ? 0 : -1}" aria-selected="${t.id === activeTerm}" class="tterm ${t.id === activeTerm ? 'active' : ''} ${t.alive ? '' : 'dead'}"
          onclick="focusTerm('${t.id}')" title="${escapeAttr(t.cwd)}">
-      <span class="ti">${icon(t.kind === 'shell' ? 'terminal' : (t.kind === 'codex' ? 'code' : 'agent'))}</span>
+      <span class="ti">${icon(agentIcons.get(t.kind) || 'terminal')}</span>
       <span class="tn">${escapeHtml(t.label)}</span>
       <span class="tx" role="button" tabindex="0" aria-label="Close ${escapeAttr(t.label)} terminal" onclick="closeTerminal('${t.id}', event)">${icon('close')}</span>
     </div>`).join('');
@@ -72,11 +74,15 @@ async function openTerminal(cwd, kind, project = null, resume = null) {
     });
   } catch (err) {
     if (resume) throw err;
+    if (kind === 'pi' && errCode(err) === 'pi_setup') {
+      await openSettings('pi');
+      return;
+    }
     flash('Cannot open a terminal: ' + errText(err));
     return;
   }
   ensurePanel('terminal');
-  const t = findTerm(data.id) || attachTerm(data);
+  const t = findTerm(data.id) || attachTerm(data, true);
   focusTerm(t.id);
   loadSessions();          // it belongs to this session now; show the count
   return t;
@@ -89,7 +95,7 @@ function openTerminalHere(kind) {
 }
 
 /** Build the xterm for a session and wire it to its PTY. */
-function attachTerm(info) {
+function attachTerm(info, starting = false) {
   const host = document.createElement('div');
   host.className = 'term-host';
   host.dataset.kind = info.kind;
@@ -128,18 +134,22 @@ function attachTerm(info) {
   term.loadAddon(fit);
   term.loadAddon(new window.WebLinksAddon.WebLinksAddon());
   term.open(screen);
-  if (info.kind === 'claude' || info.kind === 'codex') {
+  if (agentIcons.has(info.kind)) {
     import(BASE + '/static/js/terminal-compact.js').then(({CompactTerminalRows}) => {
       if (host.isConnected) term.loadAddon(new CompactTerminalRows());
     }).catch(error => console.warn('Compact terminal display unavailable:', error));
   }
 
-  const t = {...info, term, fit, host, ws: null};
+  const t = {...info, term, fit, host, ws: null, piReady: !starting};
   terms.push(t);
   wireTerminalClipboard(t);
   // Shell prompt hooks emit context through OSC, so it follows cd/activation
   // and is also restored when the server replays scrollback after a reload.
   term.parser.registerOscHandler(777, data => {
+    if (t.kind === 'pi' && data === 'gusnotebook;pi-ready') {
+      t.piReady = true;
+      return true;
+    }
     if (t.kind !== 'shell' || !data.startsWith('gusnotebook;')) return false;
     const fields = data.split(';');
     if (fields.length !== 4) return true;
@@ -189,7 +199,7 @@ function focusTerm(id) {
 
 function activeAgentTerm() {
   const t = findTerm(activeTerm);
-  return t && (t.kind === 'claude' || t.kind === 'codex') ? t : null;
+  return t && agentIcons.has(t.kind) ? t : null;
 }
 
 function waitForTermSocket(t) {
@@ -217,19 +227,40 @@ function waitForTermSocket(t) {
   });
 }
 
+// Only fresh Pi launches need the startup signal. Replayed scrollback may
+// have aged past that marker by the time a browser reconnects.
+function waitForPiInput(t) {
+  if (t.piReady) return;
+  return new Promise((resolve, reject) => {
+    const finish = () => {
+      clearTimeout(timer);
+      parsed.dispose();
+      t.ws.removeEventListener('close', finish);
+      if (t.ws.readyState === WebSocket.OPEN && t.piReady) resolve();
+      else reject(new Error('Pi is not ready. Check the agent terminal and try again.'));
+    };
+    const parsed = t.term.onWriteParsed(() => {
+      if (t.piReady) finish();
+    });
+    const timer = setTimeout(finish, 10000);
+    t.ws.addEventListener('close', finish);
+  });
+}
+
 async function sendPromptToAgent(text) {
   let t = activeAgentTerm();
   // A notebook/HTML request must not go to an unrelated project's agent just
   // because that terminal happens to be selected on the right.
   if (t?.project && !ProjectWorkspace.ownsDocument(t.project, active)) {
     t = terms.find(candidate => candidate.alive && !candidate.project &&
-      (candidate.kind === 'claude' || candidate.kind === 'codex')) || null;
+      agentIcons.has(candidate.kind)) || null;
   }
   if (!t) {
     const kind = document.getElementById('agent-kind').value || 'claude';
     t = await openTerminal(null, kind);
   }
   await waitForTermSocket(t);
+  if (t.kind === 'pi') await waitForPiInput(t);
   focusTerm(t.id);
   t.ws.send('\x1b[200~' + text + '\x1b[201~\r');
   return t;

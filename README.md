@@ -17,10 +17,41 @@ matters, GusNotebook helps you review agent contributions, document analytical
 decisions, and communicate findings with a clear record of how they evolved.
 
 Runs on **macOS and Linux (including WSL)**, locally or on a remote computer.
-Agent CLIs are optional; install and sign in to them where the workspace runs.
+Agent CLIs are optional. Install them where the workspace runs.
 Use the **Agent sessions** history button beside **Agent** and **Terminal** to
-find, preview, rename, resume, or delete saved Claude/Codex conversations in the
+find, preview, rename, resume, or delete saved Claude, Codex and Pi conversations in the
 current folder, nearby folders, or across the whole machine. [Folder session history](docs/agent-sessions.md).
+
+## Pi with local or network models
+
+1. Install the [Pi CLI](https://pi.dev/) on the computer running GusNotebook.
+   Use the standalone installer or, with Node.js 22.19 or newer, run
+   `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`.
+   Check `pi --version` and restart GusNotebook if its PATH changed. This integration
+   was tested with Pi 1.10.0.
+2. Open **Settings → Pi**. Enter the base URL of a trusted
+   [OpenAI-compatible server](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/models.md).
+   For Ollama try `http://127.0.0.1:11434/v1`. For LM Studio try
+   `http://127.0.0.1:1234/v1`. On a LAN use a reachable address such as
+   `http://gpu-box.local:1234/v1`. In a tunnel, localhost refers to the computer
+   hosting the workspace.
+3. Enter an API key if required. **Find models** requests the server's
+   `/models` list. Select a model with tool calling, or enter the exact ID
+   manually if discovery is unavailable. Match the context window to the
+   server setting. Save, choose **Pi** in the agent picker and click **Agent**.
+
+Pi runs file and shell tools on the workspace computer. Prompts, notebook
+context and tool results go to the configured server via streaming
+`/chat/completions`. Resuming a conversation uses the current server and can
+send it prior messages. Only use servers you trust with that data. The URL,
+model and context size apply to new terminals across workspaces. The optional
+key is held in memory for that URL until GusNotebook stops.
+
+GusNotebook launches Pi in offline mode to skip background downloads. It
+loads only the notebook extension and four tools (`read`, `bash`, `edit` and
+`write`). Each request receives the current target, project rules and selected
+skills. To conserve context, Pi gets short skills inline and descriptions
+with file paths for longer skills. It can read those when relevant.
 
 ## Skills for agent prompts
 
@@ -33,7 +64,7 @@ Code is optional. Saving a new skill enables it in every session. Editing
 or renaming an existing skill preserves each session's choices.
 
 Choose **Include when checked** in the editor to control where a skill goes.
-New skills go to Claude and Codex by default. You can also share a skill with
+New skills go to Claude, Codex and Pi by default. You can also share a skill with
 inline AI code generation or limit it to agents in linked analysis projects.
 
 | Skill | What it does |
@@ -97,7 +128,7 @@ full recorded history, including deleted steps and output versions, and export
 the audit log as `.jsonl`. Ordinary `.ipynb` notebooks remain available.
 [Get started with scientific notebooks](docs/gspy.md).
 
-Use **+ → Project**, then the usual **Agent → Claude or Codex** control
+Use **+ → Project**, then the usual **Agent** control with Claude, Codex or Pi
 inside its folder, for reports backed by your approved data.
 It opens the HTML and linked Jupyter notebook in normal workspace tabs, manages
 Python with uv, and keeps the Python analysis and plotting code visible

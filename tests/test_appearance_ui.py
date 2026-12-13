@@ -172,7 +172,7 @@ def main():
         page.locator('#skill-back .btn.primary').click()
         updated = page.locator('.skill-row[data-skill="report-review"]')
         expect(updated.get_by_role('checkbox')).to_be_checked()
-        expect(page.get_by_role('group', name='Claude, Codex and inline AI')).to_contain_text('report-review')
+        expect(page.get_by_role('group', name='Agents and inline AI')).to_contain_text('report-review')
         expect(skill).to_have_count(0)
         context = prompt_context()
         assert 'When reporting results' in context and 'Verify all totals.' in context
