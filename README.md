@@ -63,9 +63,9 @@ Choose **New skill**, name it, and write the instructions in Markdown.
 Code is optional. Saving a new skill enables it in every session. Editing
 or renaming an existing skill preserves each session's choices.
 
-Choose **Include when checked** in the editor to control where a skill goes.
-New skills go to Claude, Codex and Pi by default. You can also share a skill with
-inline AI code generation or limit it to agents in linked analysis projects.
+Choose a **Group** in the editor. **Agents** skills go to Claude, Codex and Pi
+when enabled. Check **Also use for inline AI** to share one with inline code
+generation. **Linked projects** skills apply only in linked analysis projects.
 
 | Skill | What it does |
 | --- | --- |

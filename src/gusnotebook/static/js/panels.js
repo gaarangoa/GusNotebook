@@ -17,6 +17,11 @@ async function loadSkills() {
   renderSkills();
 }
 
+// Inline AI is an optional destination for an Agents skill, not a separate group.
+function skillGroup(skill) {
+  return skill?.scope === 'project' ? 'project' : 'agents';
+}
+
 function renderSkills() {
   const row = s => `
     <div class="skill-row" data-skill="${escapeAttr(s.id)}" tabindex="-1"
@@ -32,13 +37,9 @@ function renderSkills() {
       <button class="skill-action delete" aria-label="Delete skill ${escapeAttr(s.name)}" title="Delete skill"
               onclick="deleteSkill(this.closest('.skill-row').dataset.skill)">${icon('trash')}</button>
     </div>`;
-  const groups = [
-    ['agents', 'Claude, Codex and Pi'],
-    ['agents-inline', 'Agents and inline AI'],
-    ['project', 'Linked project agents only'],
-  ];
-  document.getElementById('skill-list').innerHTML = groups.map(([scope, label]) => {
-    const rows = skillList.filter(s => s.scope === scope).map(row).join('');
+  const groups = document.getElementById('skill-scope').options;
+  document.getElementById('skill-list').innerHTML = Array.from(groups, ({value, label}) => {
+    const rows = skillList.filter(s => skillGroup(s) === value).map(row).join('');
     return rows ? `<div role="group" aria-label="${label}"><div class="skill-heading">${label}</div>${rows}</div>` : '';
   }).join('') ||
     '<div class="skill-empty">Choose <b>New skill</b> to write your first skill.</div>';
@@ -117,6 +118,11 @@ async function insertSkill(sid) {
   flash(`Added "${s.name}" — edit it, then ⇧⏎ to run`);
 }
 
+function updateSkillScope() {
+  document.getElementById('skill-inline-option').hidden =
+    document.getElementById('skill-scope').value === 'project';
+}
+
 function openSkill(sid) {
   const s = sid ? skillList.find(x => x.id === sid) : null;
   if (sid && !s) { flash('This skill is no longer available.'); return; }
@@ -125,7 +131,9 @@ function openSkill(sid) {
     s ? `Edit skill · ${s.name}` : 'New skill';
   document.getElementById('skill-name').value = s ? s.name : '';
   document.getElementById('skill-desc').value = s ? s.description : '';
-  document.getElementById('skill-scope').value = s ? s.scope : 'agents';
+  document.getElementById('skill-scope').value = skillGroup(s);
+  document.getElementById('skill-inline').checked = s?.scope === 'agents-inline';
+  updateSkillScope();
   document.getElementById('skill-body').value = s ? s.body : '';
   // Nothing to delete when it doesn't exist yet.
   document.getElementById('skill-del').style.display = s ? '' : 'none';
@@ -163,10 +171,11 @@ function closeSkill() {
 async function saveSkill() {
   const name = document.getElementById('skill-name').value.trim();
   if (!name) { flash('A skill needs a name.'); return; }
+  const group = document.getElementById('skill-scope').value;
   const body = {
     name,
     description: document.getElementById('skill-desc').value.trim(),
-    scope: document.getElementById('skill-scope').value,
+    scope: group === 'agents' && document.getElementById('skill-inline').checked ? 'agents-inline' : group,
     body: document.getElementById('skill-body').value,
   };
   if (editingSkill) body.id = editingSkill;

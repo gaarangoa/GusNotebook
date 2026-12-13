@@ -776,12 +776,14 @@ results = pd.read_csv(<span class="sample-string">"data.csv"</span>)</pre><p>Rea
       </div>
 
       <div class="field">
-        <label for="skill-scope">Include when checked</label>
-        <select id="skill-scope">
-          <option value="agents">Claude, Codex and Pi</option>
-          <option value="agents-inline">Agents and inline AI</option>
-          <option value="project">Claude, Codex and Pi in linked projects only</option>
+        <label for="skill-scope">Group</label>
+        <select id="skill-scope" onchange="updateSkillScope()">
+          <option value="agents">Agents</option>
+          <option value="project">Linked projects</option>
         </select>
+        <div id="skill-inline-option" class="fhelp">
+          <label class="check-row"><input id="skill-inline" type="checkbox">Also use for inline AI</label>
+        </div>
       </div>
 
       <div class="field" style="margin-bottom:0">
