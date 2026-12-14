@@ -11,7 +11,7 @@ import re
 import threading
 import uuid
 
-from .project_files import ProjectError, digest, encoded, identifier, parent_fd, read_file, write_file
+from .project_files import ProjectError, digest, encoded, identifier, parent_fd, project_name, read_file, write_file
 from .project_runner import UvRunner, WORKER
 from . import project_templates as templates
 from .project_layout import LAYOUT, GITIGNORE, paths as layout_paths
@@ -280,7 +280,7 @@ class ProjectManager:
     def create(self, name, location):
         if self.registry_error:
             raise ProjectError(self.registry_error)
-        identifier(name)
+        name = project_name(name)
         parent = Path(location).expanduser()
         if not parent.is_absolute() or not parent.is_dir():
             raise ProjectError("Choose an existing absolute folder on the workspace host")

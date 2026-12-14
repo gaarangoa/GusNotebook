@@ -9,6 +9,10 @@ The **project-report**, **html-slide-deck** and **d3-visualization** skills
 start enabled for notebook exports, presentation design and D3 charts.
 Uncheck any of them in **Skills** to turn them off for this session.
 
+Project names can contain up to 64 letters, numbers, spaces, hyphens and
+underscores. Start with a letter or number. The folder, notebook heading and
+report keep the capitalization you enter. Quote names with spaces in the terminal.
+
 For example:
 
 > Create a slide deck in /home/me/projects/cohort_study. Use only
@@ -200,7 +204,7 @@ notebooks outside registered projects keep their existing behavior.
 ### Register and use data
 
 ```bash
-gusnb project create cohort_study /home/me/projects
+gusnb project create "Cohort Study" /home/me/projects
 gusnb project context
 # Edit data/access.yaml yourself before registering this input.
 gusnb project source /home/me/data/measurements.csv --description "Original study measurements"

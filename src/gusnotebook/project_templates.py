@@ -4,6 +4,8 @@ import html
 import json
 import os
 from pathlib import Path
+import re
+import unicodedata
 
 SLIDE_DECK_DIR = Path(__file__).parent / "bundled_skills" / "html-slide-deck"
 
@@ -13,7 +15,10 @@ DEPENDENCIES = ["numpy>=1.26,<3", "pandas>=2.2,<4", "scipy>=1.12,<2",
 
 
 def pyproject(name, extra=(), source_directory="code/src"):
-    return ('[project]\nname = ' + json.dumps(name.replace('_', '-')) + '\nversion = "0.1.0"\n'
+    # Only the Python distribution needs an ASCII package name.
+    ascii_name = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+    package = re.sub(r"[^a-z0-9]+", "-", ascii_name.lower()).strip("-") or "gusnotebook-project"
+    return ('[project]\nname = ' + json.dumps(package) + '\nversion = "0.1.0"\n'
             'requires-python = ">=3.12,<3.13"\ndependencies = ' + json.dumps(DEPENDENCIES + list(extra)) +
             '\n\n[build-system]\nrequires = ["setuptools>=75", "wheel>=0.44"]\n'
             'build-backend = "setuptools.build_meta"\n\n'

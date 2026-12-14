@@ -39,9 +39,9 @@ def main():
         terminal_id = page.evaluate('activeTerm')
         env = {**os.environ, "NB_TERMINAL": terminal_id, "NB_SESSION": page.evaluate('currentSession')}
         # Create through the real, already-open PTY, as the terminal agent does.
-        command = shlex.join([cli, 'project', 'create', 'browser_study', str(work)])
+        command = shlex.join([cli, 'project', 'create', 'Browser Study-01', str(work)])
         page.evaluate("cmd => findTerm(activeTerm).ws.send(cmd + '\\r')", command + ' > ' + shlex.quote(str(work / 'created.json')))
-        page.wait_for_function("active?.endsWith('/browser_study/results/reports/deck.html')", timeout=15000)
+        page.wait_for_function("active?.endsWith('/Browser Study-01/results/reports/deck.html')", timeout=15000)
         expect(page.locator('#html-preview-frame')).to_be_visible()
         expect(page.locator('#project-links')).to_be_visible()
         document = page.locator('.left').bounding_box()
@@ -89,7 +89,7 @@ def main():
         expect(page.locator('#project-agent')).to_have_count(0)
         frame = page.frame_locator('#html-preview-frame')
         expect(frame.locator('.slide')).to_have_count(5)
-        expect(frame.get_by_role('heading', name='browser_study', exact=True)).to_be_visible()
+        expect(frame.get_by_role('heading', name='Browser Study-01', exact=True)).to_be_visible()
         assert page.evaluate('findTerm(activeTerm).project') == pid
         assert 'analysis.ipynb' in page.locator('#tabs').inner_text()
         command('prepare')
@@ -330,6 +330,17 @@ def main():
         assert sent['chosen'] == ordinary_id
         assert any(item['id'] == ordinary_id and 'Describe this notebook' in item['text'] for item in sent['writes'])
         assert not any(item['id'] == terminal_id and 'Describe this notebook' in item['text'] for item in sent['writes'])
+
+        # The setup dialog accepts the same titles as the terminal.
+        page.locator('#tab-new').click()
+        page.get_by_role('menuitem', name='Project', exact=True).click()
+        page.locator('#project-location').fill(str(work))
+        page.locator('#project-name').fill('DNA Study-02')
+        page.get_by_role('button', name='Create project', exact=True).click()
+        expect(page.locator('#project-create-back')).not_to_be_visible()
+        expect(page.locator('#project-label')).to_have_text('DNA Study-02')
+        expect(frame.get_by_role('heading', name='DNA Study-02', exact=True)).to_be_visible()
+        assert (work / 'DNA Study-02/code/notebooks/analysis.ipynb').is_file()
         assert not errors, errors
         browser.close()
     print('Normal workspace project workflow passed')

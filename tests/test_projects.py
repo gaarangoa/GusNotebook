@@ -74,6 +74,30 @@ class ProjectTests(unittest.TestCase):
         self.assertIn("!/code/", ignored)
         self.assertIn("/code/tests/", ignored)
 
+    def test_project_titles_are_independent_of_python_names(self):
+        for name, package in (("DNA", "dna"), ("Cohort A-01_Pilot", "cohort-a-01-pilot"),
+                              ("2026 Análisis", "2026-analisis"), ("研究", "gusnotebook-project"),
+                              ("old_style", "old-style")):
+            with self.subTest(name=name):
+                project = self.manager.create(name, str(self.root))
+                root = self.root / name
+                self.assertEqual(project["name"], name)
+                self.assertEqual(project["path"], str(root))
+                self.assertEqual(self.manager.for_directory(root / "code")["name"], name)
+                self.assertIn(f'name = "{package}"', (root / "code/pyproject.toml").read_text())
+                self.assertIn(name, (root / "results/reports/deck.html").read_text())
+                notebook = json.loads((root / "code/notebooks/analysis.ipynb").read_text())
+                self.assertEqual(notebook["cells"][0]["source"][0].strip(), "# " + name)
+        with self.assertRaises(ProjectError):
+            self.manager.save_analysis(self.pid, "Invalid Module", {}, ["data"])
+        with self.assertRaises(ProjectError):
+            self.manager.sources(self.pid, [{"id": "Invalid Label", "path": str(self.source)}])
+
+    def test_project_names_require_one_valid_folder_component(self):
+        for name in (None, 42, "", "   ", ".", "..", "/tmp", "A/B", "A\\B", "A\nB", "X" * 65):
+            with self.subTest(name=name), self.assertRaises(ProjectError):
+                self.manager.create(name, str(self.root))
+
     def test_large_html_report_round_trip_and_conflict_check(self):
         app = create_app({"STATE_DIR": str(self.root / "large-state"), "WORK_DIR": str(self.root),
                           "START_WATCHERS": False, "AUTH_TOKEN": "test"})
