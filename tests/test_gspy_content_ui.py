@@ -22,7 +22,7 @@ def main():
         page.goto(url, wait_until='domcontentloaded')
         page.wait_for_selector('#tab-new')
         page.click('#tab-new')
-        page.get_by_role('menuitem', name='Scientific notebook').click()
+        page.get_by_role('menuitem', name='Text file', exact=True).click()
         page.fill('#ask-input', 'science.gspy')
         page.click('#ask-ok')
         page.wait_for_function("activeTab()?.format === 'gspy'")

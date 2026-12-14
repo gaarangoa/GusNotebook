@@ -123,7 +123,7 @@ class ContentNotebook:
             upstream_fresh &= state in {"fresh", "saved"}
         return states
 
-    def begin_run(self, cell_id, run_id, generation, python, source):
+    def begin_run(self, cell_id, run_id, generation, python, source, *, context=None):
         from .gspy import append, metadata, snapshot
         with self._lock:
             self._kernel_generation = generation
@@ -142,7 +142,7 @@ class ContentNotebook:
                 if prior.id in states:
                     upstream[prior.id] = states[prior.id]["run_id"]
                     valid &= states[prior.id]["state"] == "fresh"
-            record = {"kind": "run_started", "cell_id": cell_id, "run_id": run_id,
+            record = {**(context or {}), "kind": "run_started", "cell_id": cell_id, "run_id": run_id,
                       "actor": "Kernel", "summary": "Execution started",
                       "executed_revision": snapshot(meta, cell), "signature": self._signature(cell),
                       "declarations": definition(cell)["results"], "kernel_generation": generation,

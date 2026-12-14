@@ -61,7 +61,8 @@ class History:
             (self.directory / (group["id"] + ".json")).unlink(missing_ok=True)
             self.groups.remove(group)
 
-    def begin(self, session, terminal, prompt, files):
+    def begin(self, session, terminal, prompt, files, *, folder=None, request_id=None,
+              provider=None, conversation=None):
         with self._lock:
             for group in self.groups:
                 if group.get("active") and group["session"] == session and group["terminal"] == terminal:
@@ -84,6 +85,8 @@ class History:
                 except (OSError, ValueError):
                     skipped.append(str(path))
             group = {"id": uuid.uuid4().hex, "created": time.time(), "session": session,
+                     "folder": folder, "request_id": request_id, "provider": provider,
+                     "conversation": conversation,
                      "terminal": terminal, "prompt": (prompt or "Recorded changes")[:2000],
                      "active": True, "undone": False, "documents": documents, "skipped": skipped}
             self.groups.append(group)
@@ -92,6 +95,7 @@ class History:
             return group["id"]
 
     def _capture(self, group):
+        group["observed"] = time.time()
         total = 0
         for path, document in group["documents"].items():
             try:
@@ -157,6 +161,12 @@ class History:
         return {**{key: value for key, value in group.items() if key != "documents"},
                 "changes": changes, "revision": self._revision(group)}
 
+    def timeline_records(self):
+        """Copy saved records without refreshing or saving active undo groups."""
+        with self._lock:
+            return [{**group, "documents": {path: dict(doc) for path, doc in group["documents"].items()}}
+                    for group in self.groups]
+
     def list(self, session):
         with self._lock:
             result = []
@@ -212,6 +222,7 @@ class History:
                                   ", ".join(failed)) from original
                 raise
             group["undone"] = True
+            group["restored_at"] = time.time()
             self._save(group)
             return [path for path, _document, _version in planned]
 

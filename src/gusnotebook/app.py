@@ -1592,16 +1592,30 @@ def api_set_prompt():
                "session": session.id, "request_id": uuid.uuid4().hex,
                "preferences": getattr(running, "audit_preferences", agent_preferences(session)),
                "preferences_source": "Terminal launch" if running else "Settings when request was received"}
+    if running and running.kind in terminals.AGENT_KINDS and valid_id(native_id):
+        context.update(provider=running.kind, conversation=native_id)
+    folder = running.cwd if running else session.root
     set_prompt_text(body.get("prompt"), session.id, context)
     if running and getattr(running, "project", None):
         if body.get("prompt"):
-            runtime().projects.record_agent_event(running.project, "user_message", body["prompt"], **context)
+            runtime().projects.record_agent_event(running.project, "user_message", body["prompt"], folder=folder, **context)
     elif body.get("prompt"):
-        runtime().history.begin(session.id, terminal, body["prompt"], session.tabs)
+        runtime().history.begin(session.id, terminal, body["prompt"], session.tabs,
+                                folder=folder, request_id=context["request_id"],
+                                provider=context.get("provider"), conversation=context.get("conversation"))
         record_focused_history("request", context={**context, "prompt": body["prompt"]})
     scopes = skills_mod.SCOPES if getattr(running, "project", None) else skills_mod.AGENT_SCOPES
     return jsonify(status="ok", skill_context=skills_mod.prompt_context(
         session.enabled_skills, scopes=scopes, compact=bool(running and running.kind == "pi")))
+
+
+@routes.get("/api/timeline")
+def api_timeline():
+    from .timeline import Timeline
+    try:
+        return jsonify(Timeline(runtime(), request_session(), request.args).read())
+    except (ValueError, OSError) as exc:
+        return jsonify(error=str(exc)), 400
 
 
 @routes.route("/api/history")
@@ -1613,7 +1627,8 @@ def api_history():
 def api_begin_history():
     session = request_session()
     body = request.get_json(silent=True) or {}
-    group = runtime().history.begin(session.id, "manual", body.get("prompt"), session.tabs)
+    group = runtime().history.begin(session.id, "manual", body.get("prompt"), session.tabs,
+                                    folder=session.root)
     return jsonify(id=group)
 
 
@@ -1773,7 +1788,14 @@ def _trim_for_live(outputs):
     return trimmed
 
 
-def _run_cell(key, cell_id, run_id=None):
+def _execution_context():
+    # Capture the submitting workspace before a browser run moves to a worker.
+    # Carry identifiers only. Prompts and preferences belong to the request.
+    context = cell_audit_context(agent=not from_browser() and bool(request.headers.get("X-Terminal-Id")))
+    return {key: context[key] for key in ("session", "terminal", "request_id") if key in context}
+
+
+def _run_cell(key, cell_id, run_id=None, *, context=None):
     """Execute one code cell, streaming outputs to listeners as they arrive."""
     with _exec_locks_guard:
         if runtime().stop.is_set():
@@ -1817,7 +1839,8 @@ def _run_cell(key, cell_id, run_id=None):
                 if not cancelled:
                     k.start()
                 try:
-                    record = nb.begin_run(cell_id, run_id, k.generation or "stopped", k.python, source)
+                    record = nb.begin_run(cell_id, run_id, k.generation or "stopped", k.python, source,
+                                          context=context)
                 except Exception:
                     k.cancel_prepared_execution(run_id)
                     raise
@@ -1874,7 +1897,7 @@ def _run_cell(key, cell_id, run_id=None):
                         _running_cells.pop(key, None)
 
         if not scientific:
-            nb.set_outputs(cell_id, outputs, count, executed_source=source)
+            nb.set_outputs(cell_id, outputs, count, executed_source=source, context=context)
         bus.publish("cell_done", cell_id=cell_id, execution_count=count,
                     outputs=[dict(o) for o in outputs], notebook=key,
                     kernel_status=k.status, python=k.python, run_id=run_id)
@@ -1904,11 +1927,12 @@ def _start_cell_run(key, cell_id, run_id, origin=None):
     error handling: the browser's running marker must never be stranded.
     """
     application = current_app._get_current_object()
+    context = _execution_context()
 
     def execute_work():
         bus.set_origin(origin)
         try:
-            result, status = _run_cell(key, cell_id, run_id)
+            result, status = _run_cell(key, cell_id, run_id, context=context)
             if status != 200:
                 raise ValueError(result["error"])
         except Exception as e:
@@ -1989,7 +2013,7 @@ def api_run_cell(cell_id):
                 _running_cells.setdefault(key, {})[cell_id] = body.get("run_id") or ""
             _start_cell_run(key, cell_id, body.get("run_id"), bus.origin())
             return jsonify({"status": "started", "run_id": body.get("run_id")}), 202
-    result, status = _run_cell(key, cell_id, body.get("run_id"))
+    result, status = _run_cell(key, cell_id, body.get("run_id"), context=_execution_context())
     return jsonify(result), status
 
 
@@ -2001,7 +2025,7 @@ def api_run_all():
     results = []
     for cell in list(get_nb(key).nb.cells):
         if cell.get("cell_type") == "code" and cell.get("source", "").strip():
-            result, _ = _run_cell(key, cell["id"])
+            result, _ = _run_cell(key, cell["id"], context=_execution_context())
             results.append({"cell_id": cell["id"], **result})
     return jsonify({"status": "ok", "ran": len(results), "results": results})
 
@@ -2286,7 +2310,8 @@ def new_terminal(body):
     s.audit_preferences = agent_preferences(cur)
     if project_id:
         runtime().projects.record_agent_event(project_id, "agent_opened", "Opened " + s.kind + " terminal",
-                                             terminal=s.id, actor=s.kind, instructions=instructions)
+                                             terminal=s.id, actor=s.kind, instructions=instructions,
+                                             session=cur.id if cur else None)
     return jsonify(s.to_json())
 
 

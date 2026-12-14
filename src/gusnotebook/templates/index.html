@@ -16,6 +16,7 @@
      with the same {{ BASE_URL }} prefix every fetch() uses, so a reverse-proxy
      deployment builds URLs one way throughout. -->
 <link rel="stylesheet" href="{{ BASE_URL }}/static/app.css">
+<link rel="stylesheet" href="{{ BASE_URL }}/static/timeline.css">
 <link rel="stylesheet" href="{{ BASE_URL }}/static/gspy.css">
 <link rel="stylesheet" href="{{ BASE_URL }}/static/projects.css">
 <link rel="stylesheet" href="{{ BASE_URL }}/static/vendor/quill.css">
@@ -29,6 +30,7 @@
     <button class="sidebar-button" id="sidebar-skills" onclick="showSidebarSection('skills', true)" aria-label="Skills" title="Skills" aria-controls="skills" aria-pressed="false"><span data-icon="skills"></span></button>
     {% if LOCAL_TUNNEL_MANAGER %}<button class="sidebar-button" id="sidebar-tunnels" onclick="showSidebarSection('tunnels', true)" aria-label="Tunnels" title="Tunnels" aria-controls="tunnels" aria-pressed="false"><span data-icon="tunnel"></span></button>{% endif %}
     <button class="sidebar-button" id="sidebar-git" onclick="showSidebarSection('git', true)" aria-label="Git" title="Git" aria-controls="git-pane" aria-pressed="false"><span data-icon="git"></span></button>
+    <button class="sidebar-button" id="sidebar-timeline" onclick="Timeline.open()" aria-label="History" title="History" aria-haspopup="dialog" aria-controls="timeline-back"><span data-icon="history"></span></button>
     <button class="sidebar-button" id="accounts-button" onclick="toggleAccounts(event)" aria-label="Accounts" title="Accounts" aria-haspopup="dialog" aria-controls="accounts-popover" aria-expanded="false"><span data-icon="account"></span><span class="account-dot" hidden></span></button>
     <div class="accounts-popover" id="accounts-popover" role="dialog" aria-labelledby="accounts-title" hidden>
       <div class="accounts-head"><strong id="accounts-title">Accounts</strong><button class="strip-new" onclick="closeAccounts()" aria-label="Close accounts"><span data-icon="close"></span></button></div>
@@ -144,7 +146,8 @@
         <button id="focus-toggle" role="menuitemcheckbox" tabindex="-1" aria-checked="false" onclick="closeWorkspaceMenu(); toggleNotebookFocus()"><span data-icon="focus"></span>Focus notebook<span class="menu-check" data-icon="check"></span></button>
         <button id="theme-toggle" role="menuitem" tabindex="-1" onclick="closeWorkspaceMenu(); AppAppearance.toggle()"><span class="theme-light-icon" data-icon="sun"></span><span class="theme-dark-icon" data-icon="moon"></span><span id="theme-label">Switch theme</span></button>
         <div class="menu-separator" role="separator"></div>
-        <button id="history-button" role="menuitem" tabindex="-1" onclick="closeWorkspaceMenu(); openHistory()"><span data-icon="history"></span>Change history</button>
+        <button role="menuitem" tabindex="-1" onclick="closeWorkspaceMenu(); Timeline.open()"><span data-icon="history"></span>Activity timeline</button>
+        <button id="history-button" role="menuitem" tabindex="-1" onclick="closeWorkspaceMenu(); openHistory()"><span data-icon="undo"></span>Change history</button>
         <button id="document-history-button" role="menuitem" tabindex="-1" hidden onclick="closeWorkspaceMenu(); openDocumentHistory()"><span data-icon="history"></span>Document history</button>
         <button id="gspy-run-all-button" role="menuitem" tabindex="-1" hidden onclick="closeWorkspaceMenu(); runAll()"><span data-icon="play"></span>Run all blocks</button>
       </div>
@@ -518,6 +521,39 @@
 </div>
 
 <!-- ---------- Cell timeline, change history and directory picker ---------- -->
+<div class="modal-back" id="timeline-back" onclick="if (event.target === this) Timeline.close()">
+  <div class="modal timeline" role="dialog" aria-modal="true" aria-labelledby="timeline-title">
+    <div class="mhead">
+      <span data-icon="history"></span><span class="grow" id="timeline-title">History</span>
+      <button class="tb" onclick="Timeline.refresh()" aria-label="Refresh timeline" title="Refresh timeline"><span data-icon="refresh"></span></button>
+      <button class="tb" onclick="Timeline.close()" aria-label="Close timeline"><span data-icon="close"></span></button>
+    </div>
+    <div class="tl-controls">
+      <div class="tl-switch" id="timeline-mode" role="group" aria-label="View history by">
+        <button data-mode="folder" aria-pressed="true"><span data-icon="folder"></span>Folder</button>
+        <button data-mode="session" aria-pressed="false"><span data-icon="sessions"></span>Session</button>
+        <button data-mode="document" aria-pressed="false"><span data-icon="file"></span>Document</button>
+      </div>
+      <select id="timeline-scope" aria-label="History scope"></select>
+      <select id="timeline-cell" aria-label="Filter by cell" hidden></select>
+      <span id="timeline-context"></span>
+    </div>
+    <div class="tl-panes">
+      <section aria-label="Activity timeline">
+        <div class="tl-row tl-toolbar">
+          <span id="timeline-count" role="status"></span>
+          <div class="tl-switch" id="timeline-order" role="group" aria-label="Group activity">
+            <button data-order="time" aria-pressed="true">By time</button>
+            <button data-order="request" aria-pressed="false">By request</button>
+          </div>
+        </div>
+        <div id="timeline-events"></div>
+      </section>
+      <article id="timeline-detail" aria-label="Event details" aria-live="polite"></article>
+    </div>
+    <div class="tl-footer"><span id="timeline-status"></span></div>
+  </div>
+</div>
 <div class="modal-back" id="document-history-back" onclick="if (event.target === this) closeDocumentHistory()">
   <div class="modal history-modal" role="dialog" aria-modal="true" aria-labelledby="document-history-title">
     <div class="mhead"><span class="grow" id="document-history-title">Document history</span>
@@ -853,6 +889,7 @@ results = pd.read_csv(<span class="sample-string">"data.csv"</span>)</pre><p>Rea
 <script src="{{ BASE_URL }}/static/js/agent-session-folders.js"></script>
 <script src="{{ BASE_URL }}/static/js/agent-sessions.js"></script>
 <script src="{{ BASE_URL }}/static/js/history.js"></script>
+<script src="{{ BASE_URL }}/static/js/timeline.js"></script>
 <script src="{{ BASE_URL }}/static/js/environments.js"></script>
 <script src="{{ BASE_URL }}/static/js/tunnels.js"></script>
 <script src="{{ BASE_URL }}/static/js/git.js"></script>

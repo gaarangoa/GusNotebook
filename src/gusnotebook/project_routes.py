@@ -280,6 +280,9 @@ def history(project_id):
 
 @project_routes.post("/api/projects/<project_id>/notes")
 def note(project_id):
+    from .app import cell_audit_context
     data = body()
+    terminal = request.headers.get("X-Terminal-Id")
+    context = cell_audit_context(agent=bool(terminal))
     return jsonify(manager().record_agent_event(project_id, "assistant_message", data.get("text"),
-                   terminal=request.headers.get("X-Terminal-Id", "cli")))
+                   terminal=terminal or "cli", session=context.get("session"), request_id=context.get("request_id")))

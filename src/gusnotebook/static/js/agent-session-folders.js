@@ -18,7 +18,14 @@ class AgentSessionFolderTree {
     });
   }
 
-  update(anchor, counts, selected) {
+  openAt(folder) {
+    this.tree.replaceChildren();
+    this.anchor = folder;
+    this.focusPath = folder;
+    this.expanded = null;
+  }
+
+  update(counts, selected) {
     const hadFocus = this.tree.contains(document.activeElement);
     const nodes = new Map();
     function add(path) {
@@ -34,16 +41,20 @@ class AgentSessionFolderTree {
     for (const [path, count] of Object.entries(counts)) {
       for (let node = add(path); node; node = node.parent) node.total += count;
     }
-    if (!this.expanded || this.anchor !== anchor) {
-      this.expanded = new Set([...nodes.keys()].filter(path =>
-        path === '/' || path === anchor || anchor?.startsWith(path + '/')));
-      this.focusPath = anchor;
+    // Keep the Files folder selectable even if no conversation has started there.
+    const current = this.anchor && add(this.anchor);
+    const opening = !this.expanded;
+    if (opening) {
+      this.expanded = new Set(['/']);
+      for (let node = current; node; node = node.parent) this.expanded.add(node.path);
     }
-    this.anchor = anchor;
     this.selected = selected;
     this.nodes = nodes;
     if (nodes.size) this.render(hadFocus);
     else this.tree.replaceChildren();
+    if (opening) {
+      this.tree.querySelector('[aria-current] > .agent-folder-line')?.scrollIntoView({block: 'nearest'});
+    }
     return !selected || nodes.has(selected);
   }
 

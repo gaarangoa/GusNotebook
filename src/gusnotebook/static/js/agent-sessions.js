@@ -53,12 +53,12 @@ window.AgentHistory = (() => {
   async function open() {
     opener = document.activeElement;
     if (folder !== fileState.path) {
-      el('tree').replaceChildren();
       el('query').value = '';
       el('provider').value = '';
     }
     folder = fileState.path;
-    activeFolder = null;
+    activeFolder = folder;
+    tree.openAt(folder);
     workspace = currentSession;
     el('back').classList.add('on');
     syncModals();
@@ -189,8 +189,8 @@ window.AgentHistory = (() => {
     try {
       const data = await api('/api/agent-sessions?' + query);
       if (request !== serial || !isOpen() || workspace !== currentSession) return;
-      if (!append && !tree.update(folder, data.folders, activeFolder)) {
-        return selectFolder(null);
+      if (!append && !tree.update(data.folders, activeFolder)) {
+        return selectFolder(folder);
       }
       const selected = el('provider').value;
       el('provider').replaceChildren(new Option('All agents', ''), ...data.providers.map(p => new Option(p.name, p.id)));
@@ -233,7 +233,9 @@ window.AgentHistory = (() => {
       if (!data.total) {
         el('list').textContent = query.get('q') || query.get('provider')
           ? 'No matching sessions. Try another folder or change your filters.'
-          : 'No saved agent sessions on this machine.';
+          : activeFolder && Object.keys(data.folders).length
+            ? 'No saved sessions in this folder or its subfolders. Choose All sessions to browse the whole machine.'
+            : 'No saved agent sessions on this machine.';
       }
       next = data.next_offset;
       el('more').hidden = next === null;

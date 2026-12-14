@@ -548,14 +548,14 @@ class Notebook:
                         cell_id=cell_id, notebook=str(self.path))
             return True
 
-    def set_outputs(self, cell_id, outputs, execution_count=None, executed_source=None):
+    def set_outputs(self, cell_id, outputs, execution_count=None, executed_source=None, *, context=None):
         with self._lock:
             _, cell = self.find(cell_id)
             if cell is None or cell.get("cell_type") != "code":
                 return
             cell["outputs"] = [nbformat.from_dict(o) for o in outputs]
             cell["execution_count"] = execution_count
-            cellhistory.append(cell, "run", context={"actor": "Kernel"},
+            cellhistory.append(cell, "run", context={**(context or {}), "actor": "Kernel"},
                                execution_count=execution_count,
                                source=executed_source if executed_source is not None else cell.get("source", ""),
                                output=cellhistory.output_summary(outputs))

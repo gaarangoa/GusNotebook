@@ -29,7 +29,7 @@ def main():
         ordinary = page.evaluate("active")
         ordinary_bytes = Path(ordinary).read_bytes()
         page.click("#tab-new")
-        page.get_by_role("menuitem", name="Scientific notebook").click()
+        page.get_by_role("menuitem", name="Text file", exact=True).click()
         page.fill("#ask-input", "results.gspy")
         page.click("#ask-ok")
         page.wait_for_function("activeTab()?.format === 'gspy' && cells.length === 1")

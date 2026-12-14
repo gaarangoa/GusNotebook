@@ -1,13 +1,13 @@
 # Agent sessions by folder
 
 Use the small **Agent sessions** history button beside **Agent** and **Terminal**.
-The picker opens on **All sessions** across the computer running GusNotebook.
-Select a folder in the tree to see its sessions and every level of subfolders,
-including collapsed branches. Choose **All sessions** to return to the full list.
+Each time you open the picker, it selects the current **Files** folder and
+shows its sessions and those in all its subfolders, including collapsed branches.
+Choose **All sessions** to browse the computer running GusNotebook.
 
 The **Folders** tree shows the paths recorded in agent history and their parents,
 including mounted drives. An open-folder icon marks the current **Files** folder
-when it appears in the tree. Selecting another folder here leaves **Files** unchanged.
+even if it has no saved sessions. Selecting another folder here leaves **Files** unchanged.
 Use the arrow keys to navigate the tree and Enter to select a folder.
 
 Filter by agent or search by title, folder name, or session ID. Counts in the

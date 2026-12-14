@@ -20,8 +20,22 @@ Runs on **macOS and Linux (including WSL)**, locally or on a remote computer.
 Agent CLIs are optional. Install them where the workspace runs.
 Use the **Agent sessions** history button beside **Agent** and **Terminal** to
 find, preview, rename, resume, or delete saved Claude, Codex and Pi conversations.
-The list opens across the whole machine. Select a folder to include everything
-under it. [Folder session history](docs/agent-sessions.md).
+The list opens on the current **Files** folder and includes all its subfolders.
+Choose **All sessions** to browse the whole machine. [Folder session history](docs/agent-sessions.md).
+
+## Activity timeline
+
+Open **History** from the sidebar clock or choose **Activity timeline** in the
+workspace menu. It opens on the current **Files** folder. Switch to **Session**
+to follow work across files, or **Document** to focus on a file or notebook cell.
+Choose **By time** to see the sequence of events or **By request** to follow a
+prompt through linked replies, edits, and executions.
+
+Select an event to inspect its source, compare code revisions, or preview saved
+HTML slides with scripts disabled. The timeline reads existing notebook records,
+project logs, saved agent conversations, change recordings, and local Git commits.
+It can only show what those sources retained. A change observed during a recording
+doesn't establish who made it. Use **Change history** to undo recorded changes.
 
 ## Pi with local or network models
 
