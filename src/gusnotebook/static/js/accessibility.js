@@ -75,7 +75,7 @@ document.addEventListener('keydown', event => {
     event.preventDefault();
     const skill = skillRow?.dataset.skill;
     if (event.key === 'F2') {
-      if (skill) openSkill(skill); else renameSession(target.dataset.session);
+      if (skill) openSkill(skill); else openSessionInstr(target.dataset.session);
     } else {
       const context = {currentTarget: skillRow || target, preventDefault() {}, stopPropagation() {}};
       if (skill) skillContext(context, skill); else sessionContext(context, target.dataset.session);

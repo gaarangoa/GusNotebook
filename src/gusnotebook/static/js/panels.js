@@ -285,14 +285,14 @@ function renderSessions() {
     <div role="button" tabindex="0" class="session-row ${s.current ? 'current' : ''}"
          data-session="${escapeAttr(s.id)}" aria-current="${s.current ? 'true' : 'false'}"
          onclick="switchSession(this.dataset.session)"
-         ondblclick="renameSession(this.dataset.session, event)"
+         ondblclick="openSessionInstr(this.dataset.session, event)"
          oncontextmenu="sessionContext(event, this.dataset.session)"
-         title="${escapeAttr(s.root)}&#10;${escapeAttr(status + instructions + restrictions)}&#10;Right-click for actions; F2 to rename.">
+         title="${escapeAttr(s.root)}&#10;${escapeAttr(status + instructions + restrictions)}&#10;Right-click for actions; F2 to edit.">
       <span class="nm">${escapeHtml(s.name)}</span>
       <button class="session-action pop" aria-label="Open session in new window" title="Open session in new window"
               onclick="openSessionWindow(this.closest('.session-row').dataset.session, event)">${icon('external')}</button>
-      <button class="session-action note ${instructions || restrictions ? 'set' : ''}" aria-label="Session agent settings"
-              title="Session agent settings${escapeAttr(instructions + restrictions)}"
+      <button class="session-action note ${instructions || restrictions ? 'set' : ''}" aria-label="Edit session"
+              title="Edit session${escapeAttr(instructions + restrictions)}"
               onclick="openSessionInstr(this.closest('.session-row').dataset.session, event)">${icon('edit')}</button>
       <button class="session-action x" aria-label="Close session" title="Close session"
               onclick="deleteSession(this.closest('.session-row').dataset.session, event)">${icon('close')}</button>
@@ -306,8 +306,7 @@ function sessionContext(event, id) {
   row.focus();
   const box = row.getBoundingClientRect();
   showFileCtx(event.clientX || box.left, event.clientY || box.bottom, [
-    {label: 'Rename session…', action: () => renameSession(id)},
-    {label: 'Agent settings…', action: () => openSessionInstr(id)},
+    {label: 'Edit session…', action: () => openSessionInstr(id)},
     {label: 'Open in new window', action: () => openSessionWindow(id)},
     {label: 'Close session…', action: () => deleteSession(id), danger: true},
   ], 'Session actions');
@@ -397,18 +396,6 @@ async function newSession(ev) {
   flash(`Session "${name.trim()}" — empty, rooted in ${fileState.path}`);
 }
 
-async function renameSession(sid, ev) {
-  if (ev) ev.stopPropagation();
-  const s = sessionList.find(x => x.id === sid);
-  const name = await askName('Rename session', s ? s.name : '', '', 'Rename');
-  if (name === null || !name.trim()) return;
-  try {
-    await api('/api/sessions/' + encodeURIComponent(sid),
-              {method: 'POST', body: JSON.stringify({name: name.trim()})});
-  } catch (err) { flash('Cannot rename: ' + errText(err)); return; }
-  await loadSessions();
-}
-
 async function deleteSession(sid, ev) {
   if (ev) ev.stopPropagation();
   const s = sessionList.find(x => x.id === sid);
@@ -433,53 +420,52 @@ async function deleteSession(sid, ev) {
   }
 }
 
-/* Per-session instructions for agents. Kept on the session rather than in
- * Settings because a session is a project: "never touch prod/" is true of one
- * repository and meaningless in another. */
-let instrSession = null;
+let editingSession = null;
 
-async function openSessionInstr(sid, ev) {
-  if (ev) ev.stopPropagation();       // the row itself switches session
-  const s = sessionList.find(x => x.id === sid);
-  if (!s) return;
-  instrSession = sid;
-  document.getElementById('sinstr-title').textContent = `Agents · ${s.name}`;
-  document.getElementById('sinstr-text').value = s.instructions || '';
+function openSessionInstr(sid, ev) {
+  ev?.stopPropagation();
+  const session = sessionList.find(s => s.id === sid);
+  if (!session) return;
+  editingSession = session;
+  const name = document.getElementById('sinstr-name');
+  name.value = session.name;
+  document.getElementById('sinstr-text').value = session.instructions || '';
+  document.getElementById('sinstr-save').disabled = false;
   document.getElementById('sinstr-back').classList.add('on');
-  setTimeout(() => document.getElementById('sinstr-text').focus(), 30);
-
-  // After the reveal, not before: the presets may need a fetch if Settings has
-  // never been opened, and the instructions half shouldn't wait on it.
-  await loadRestrictionPresets();
-  if (instrSession !== sid) return;         // the modal was closed meanwhile
-  const restrict = s.restrictions || {};
-  renderRestrictions(document.getElementById('sinstr-restrict'), restrict);
-  document.getElementById('sinstr-restrict-extra').value = restrict.deny_extra || '';
+  syncModals();
+  name.focus();
+  name.select();
 }
 
 function closeSessionInstr() {
   document.getElementById('sinstr-back').classList.remove('on');
-  instrSession = null;
+  editingSession = null;
+  syncModals();
 }
 
-async function saveSessionInstr() {
-  if (!instrSession) return;
-  const text = document.getElementById('sinstr-text').value;
-  const restrict = collectRestrictions(
-    document.getElementById('sinstr-restrict'),
-    document.getElementById('sinstr-restrict-extra'));
-  const sid = instrSession;
+document.getElementById('sinstr-form').onsubmit = async event => {
+  event.preventDefault();
+  const session = editingSession;
+  const save = document.getElementById('sinstr-save');
+  if (!session || save.disabled) return;
+  const name = document.getElementById('sinstr-name').value.trim();
+  const instructions = document.getElementById('sinstr-text').value.trim();
+  const changes = {};
+  if (name !== session.name) changes.name = name;
+  if (instructions !== session.instructions) changes.instructions = instructions;
+  if (!Object.keys(changes).length) return closeSessionInstr();
+  save.disabled = true;
   try {
-    await api('/api/sessions/' + encodeURIComponent(sid),
-              {method: 'POST',
-               body: JSON.stringify({instructions: text, restrictions: restrict})});
-  } catch (err) { flash('Cannot save: ' + errText(err)); return; }
-  closeSessionInstr();
-  await loadSessions();
-  flash(text.trim() || hasRestrictions(restrict)
-    ? 'Saved — new agent terminals in this session will follow it'
-    : 'Session instructions cleared');
-}
+    await api('/api/sessions/' + encodeURIComponent(session.id), {
+      method: 'POST', body: JSON.stringify(changes),
+    });
+    if (editingSession === session) closeSessionInstr();
+    await loadSessions();
+  } catch (err) {
+    save.disabled = false;
+    flash('Cannot save session: ' + errText(err));
+  }
+};
 
 /** First paint. Restores whatever the server still has open, so a browser
  *  reload doesn't collapse a set of tabs back to one. */

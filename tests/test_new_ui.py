@@ -1328,15 +1328,18 @@ def main():
               get("/api/settings")["settings"]["claude_restrictions"],
               {"no_execute": True, "deny_extra": "# a comment\nBash(rm *)"})
 
-        pg.evaluate(f"setTimeout(() => openSessionInstr({json.dumps(sid_now)}), 0)")
-        pg.wait_for_selector("#sinstr-back.on", timeout=15000)
-        pg.wait_for_function(
-            "document.querySelectorAll('#sinstr-restrict input').length === 4",
-            timeout=15000)
-        pg.check("#sinstr-restrict input[value=no_bash_read]")
-        pg.click("#sinstr-back .btn.primary")
+        # Existing session restrictions stay in force when editing the title or instructions.
+        post(f"/api/sessions/{sid_now}", {"restrictions": {"no_bash_read": True}})
         pg.wait_for_function("sessionList.some(s => s.restrictions.no_bash_read)",
                              timeout=20000)
+        pg.evaluate("sid => openSessionInstr(sid)", sid_now)
+        check("session editor omits restrictions", pg.locator("#sinstr-back input[type=checkbox]").count(), 0)
+        pg.fill("#sinstr-text", "Updated session instructions")
+        pg.click("#sinstr-back .btn.primary")
+        pg.wait_for_selector("#sinstr-back.on", state="hidden", timeout=15000)
+        saved_session = next(s for s in get("/api/sessions")["sessions"] if s["id"] == sid_now)
+        check("editing instructions preserves session restrictions",
+              saved_session["restrictions"], {"no_bash_read": True})
         # Same rule as the instructions: a restriction you can't see is exactly
         # the one that surprises you when Claude obeys it.
         check("the row tooltip reports restrictions",

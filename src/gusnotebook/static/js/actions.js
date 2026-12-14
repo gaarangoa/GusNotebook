@@ -666,21 +666,8 @@ async function generateVisCell(id) {
 // ---------- Settings ----------
 let settingsData = null;
 
-/* Restrictions: one render/collect pair, shared by ⚙ Settings (the app-wide set)
- * and by a session's own. The preset list comes from the server rather than
- * being spelled out here as well — a label that disagrees with the rules it
- * stands for is worse than no label at all. */
+// Settings receives the restriction presets with their labels from the server.
 let restrictionPresets = null;
-
-async function loadRestrictionPresets() {
-  if (restrictionPresets) return restrictionPresets;
-  try {
-    restrictionPresets = (await api('/api/settings')).restrictions || [];
-  } catch (err) {
-    restrictionPresets = [];       // the editor degrades to its extra-rules box
-  }
-  return restrictionPresets;
-}
 
 function renderRestrictions(el, current) {
   const r = current || {};
