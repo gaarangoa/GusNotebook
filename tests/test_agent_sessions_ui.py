@@ -284,10 +284,9 @@ else:
         other.goto(url + '?session=' + target['id'], wait_until='domcontentloaded')
         other.wait_for_function('booted')
         other.locator('#toggle-terminal').click()
-        other.select_option('#agent-kind', 'codex')
-        composer = other.locator('#new-agent-input .terminal-draft')
-        composer.fill('/resume')
-        composer.press('Enter')
+        expect(other.locator('#agent-pane .terminal-draft')).to_have_count(0)
+        other.click('#agent-history-button')
+        other.select_option('#agent-history-provider', 'codex')
         expect(other.locator('#agent-history-provider')).to_have_value('codex')
         assert other.evaluate('terms.length') == 0
         other_row = other.locator('.agent-history-row').filter(has_text='PCA result notes')
@@ -308,7 +307,7 @@ else:
         assert other.evaluate('terms[0].agent_session') == codex_id
         assert other.evaluate('activeTerm') != original
         page.wait_for_function('terms.length === 0 && activeTerm === null')
-        expect(page.locator('#term-tabs .tn')).to_have_count(0)
+        expect(page.locator('#window-switcher')).to_be_hidden()
         assert codex_path.exists()
         other.evaluate('closeTerminal(activeTerm)')
         other.close()

@@ -48,7 +48,7 @@ def main():
         page.frame_locator('iframe[data-output-frame]').locator('table').wait_for()
         def expect_font_size(size):
             for selector in ['body', '.app-header .tab', '.file-row', '.strip-head', '.toolbar .tb',
-                             '#agent-kind', '#new-chat', '.md-rendered',
+                             '#new-terminal', '#new-chat', '.md-rendered',
                              '.cm-content', '.cm-lineNumbers .cm-gutterElement', '.output.stream',
                              '.output.result', '.output.error', '.output-raw']:
                 expect(page.locator(selector).first).to_have_css('font-size', f'{size}px')
@@ -64,7 +64,8 @@ def main():
         expect_font_size(12)
         expect(page.locator('#toggle-files')).to_have_count(0)
         expect(page.locator('#toggle-terminal')).to_be_visible()
-        expect(page.locator('.chat-header #agent-history-button + #new-terminal')).to_be_visible()
+        expect(page.locator('.header-tools #tab-new + #workspace-more + #settings-button')).to_be_visible()
+        expect(page.locator('.chat-header #new-chat + #new-terminal + #agent-history-button')).to_be_visible()
         expect(page.locator('#agent-history-button')).to_be_visible()
         expect(page.locator('#agent-pane')).to_be_visible()
         header = page.locator('.app-header').bounding_box()
@@ -502,8 +503,10 @@ def main():
             page.wait_for_function("""() => {
               const strip = document.getElementById('tabs').getBoundingClientRect();
               const chosen = document.querySelector('#tabs .tab.active').getBoundingClientRect();
-              const plus = document.getElementById('tab-new').getBoundingClientRect();
-              return chosen.left >= strip.left - 1 && chosen.right <= plus.left + 1;
+              const tools = document.querySelector('.header-tools').getBoundingClientRect();
+              const toggle = document.getElementById('toggle-terminal').getBoundingClientRect();
+              return chosen.left >= strip.left - 1 && chosen.right <= strip.right + 1 &&
+                strip.right <= tools.left && tools.right <= toggle.left;
             }""")
             page.click('#sidebar-files')
             expect(page.locator('#sidebar-files')).to_have_attribute('aria-pressed', 'true')

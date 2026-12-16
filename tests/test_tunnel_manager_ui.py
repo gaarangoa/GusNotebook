@@ -102,6 +102,14 @@ def main():
 
                 remote_page = launch("remote-research")
                 expect(remote_page.locator(".remote-badge")).to_have_text("Remote: remote-research")
+                remote_page.set_viewport_size({"width": 320, "height": 760})
+                expect(remote_page.locator(".remote-badge > span")).to_be_hidden()
+                remote_page.wait_for_function("""() => {
+                  const badge = document.querySelector('.remote-badge').getBoundingClientRect();
+                  const name = document.querySelector('#tabs .active .tn').getBoundingClientRect();
+                  return badge.width > 24 && name.width > 32 && badge.right < name.left;
+                }""")
+                remote_page.set_viewport_size({"width": 1440, "height": 960})
                 assert not remote_page.locator("#sidebar-tunnels").count()
                 expect(row("remote-research")).to_contain_text("Connected")
                 assert remote_page.url.startswith("http://gusnotebook.localhost:")

@@ -98,7 +98,7 @@ function togglePanel(name) {
   }
   saveLayout(); applyLayout();
   if (panelDrawer) document.querySelector(name === 'files'
-    ? '.sidebar-pane:not([hidden]) button' : '#term-tabs .active, #agent-kind')?.focus();
+    ? '.sidebar-pane:not([hidden]) button' : '#new-chat')?.focus();
 }
 function ensurePanel(name) {
   if (document.getElementById(name === 'files' ? 'files' : 'agent-pane').inert) togglePanel(name);

@@ -1,4 +1,4 @@
-/* The file column, the + tab that creates things, and the tab bar itself.
+/* The file column, the Create menu, and the tab bar.
  *
  * One file because they're one gesture: you navigate to a directory, and what
  * you make there arrives as a tab. */
@@ -694,6 +694,19 @@ function stashActive() {
   }
 }
 
+// Keep Create outside the scrolling tab list so it also retains keyboard focus.
+const workspaceTools = document.querySelector('.app-header .header-tools');
+if (workspaceTools.previousElementSibling?.id !== 'tabs') {
+  document.getElementById('tabs').after(workspaceTools); // Older cached templates.
+}
+if (workspaceTools.firstElementChild?.id === 'settings-button') {
+  workspaceTools.prepend(document.getElementById('workspace-more'));
+}
+workspaceTools.insertAdjacentHTML('afterbegin', `
+  <button type="button" class="files-btn icon-button" id="tab-new" aria-label="Create new" aria-haspopup="menu"
+          aria-expanded="false" aria-controls="new-menu" onclick="toggleNewMenu(event)"
+          title="New project, notebook, text file, folder or environment">${icon('plus')}</button>`);
+
 function renderTabs() {
   const strip = document.getElementById('tabs');
   const previousActive = strip.querySelector('.tab.active')?.dataset.path;
@@ -702,7 +715,7 @@ function renderTabs() {
     row.classList.toggle('active-file', row.dataset.path === active);
     row.classList.toggle('open', !!tab(row.dataset.path));
   }
-  document.getElementById('tabs').innerHTML = tabs.map(t => `
+  strip.innerHTML = tabs.map(t => `
     <div role="tab" aria-selected="${t.path === active}" tabindex="${t.path === active ? 0 : -1}" data-path="${escapeAttr(t.path)}" class="tab ${t.path === active ? 'active' : ''} ${t.dirty ? 'dirty' : ''}"
          onclick="switchTab(this.dataset.path)"
          oncontextmenu="tabFileCtx(event,this.dataset.path)"
@@ -716,10 +729,7 @@ function renderTabs() {
       <span class="ti">${tabIcon(t)}</span>
       <span class="tn">${escapeHtml(t.name)}</span>
       <span class="tx" role="button" tabindex="0" aria-label="Close ${escapeAttr(t.name)}" onclick="closeTab(this.closest('.tab').dataset.path, event)">${icon('close')}</span>
-    </div>`).join('') +
-    // Always last, so "new" sits where the next tab would appear.
-    `<button class="tab-new" id="tab-new" aria-label="Create new" aria-haspopup="menu" aria-expanded="false" aria-controls="new-menu" onclick="toggleNewMenu(event)"
-          title="New project, notebook, text file, folder or environment">${icon('plus')}</button>`;
+    </div>`).join('');
   strip.scrollLeft = scroll;
   if (previousActive !== active) revealActiveTab();
 }
@@ -729,9 +739,8 @@ function revealActiveTab() {
   const chosen = strip.querySelector('.tab.active');
   if (!chosen) return;
   const box = strip.getBoundingClientRect(), tabBox = chosen.getBoundingClientRect();
-  const right = box.right - (document.getElementById('tab-new')?.offsetWidth || 0);
   if (tabBox.left < box.left) strip.scrollLeft -= box.left - tabBox.left;
-  else if (tabBox.right > right) strip.scrollLeft += tabBox.right - right;
+  else if (tabBox.right > box.right) strip.scrollLeft += tabBox.right - box.right;
 }
 new ResizeObserver(revealActiveTab).observe(document.getElementById('tabs'));
 
@@ -789,7 +798,7 @@ function reorderTab(fromPath, toPath, after) {
   }
 }
 
-// ---------- The + tab's menu ----------
+// ---------- Create menu ----------
 
 function closeNewMenu() {
   document.getElementById('new-menu').classList.remove('on');
@@ -805,14 +814,11 @@ function toggleNewMenu(ev) {
   if (ev) ev.stopPropagation();
   const menu = document.getElementById('new-menu');
   if (menu.classList.contains('on')) { closeNewMenu(); return; }
-  // Anchored under the + tab's left edge, since the menu is wider than the tab.
   const r = document.getElementById('tab-new').getBoundingClientRect();
-  menu.style.top = (r.bottom + 4) + 'px';
-  menu.style.left = Math.min(r.left, window.innerWidth - 270) + 'px';
   menu.classList.add('on');
   document.getElementById('tab-new').classList.add('on');
   document.getElementById('tab-new').setAttribute('aria-expanded', 'true');
-  menu.style.left = Math.max(8, Math.min(r.left, innerWidth - menu.offsetWidth - 8)) + 'px';
+  menu.style.left = Math.max(8, r.right - menu.offsetWidth) + 'px';
   menu.style.top = Math.max(8, Math.min(r.bottom + 4, innerHeight - menu.offsetHeight - 8)) + 'px';
   menu.querySelector('[role=menuitem]').focus();
 }

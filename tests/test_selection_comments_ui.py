@@ -46,7 +46,7 @@ def main():
         page.wait_for_function('booted')
         session = page.evaluate('currentSession')
         headers = {'X-Session-Id': session, 'X-Terminal-Id': 'comment-test-agent'}
-        page.select_option('#agent-kind', 'codex')
+        page.evaluate("rememberAgentKind('codex')")
         page.evaluate("openTerminal(null, 'shell').then(() => true)")
         expect(page.locator('.term-host.on .xterm-rows')).to_contain_text('CLIPBOARDWORD')
         button, field = page.locator('#comment-open'), page.locator('#comment-message')

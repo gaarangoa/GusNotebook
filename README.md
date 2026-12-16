@@ -18,28 +18,28 @@ decisions, and communicate findings with a clear record of how they evolved.
 
 Runs on **macOS and Linux (including WSL)**, locally or on a remote computer.
 Agent CLIs are optional. Install them where the workspace runs.
-Use **Agent sessions** (the speech bubble at the top of the chat panel) to
+Use the history icon at the top of the chat panel to
 find, preview, rename, resume, or delete saved Claude, Codex and Pi conversations.
 The list opens on the current **Files** folder and includes all its subfolders.
 Choose **All sessions** to browse the whole machine. [Folder session history](docs/agent-sessions.md).
 
 ## Typing to an agent
 
-Choose Claude, Codex, or Pi above the message box. Selecting an agent alone
-leaves the conversation and draft in place.
+Click the robot icon and choose **Codex**, **Pi**, or **Claude** under
+**New chat**. This starts a fresh chat in the folder shown in **Files**.
+The message box appears when you start or resume a chat. **Enter** sends
+your message and **Shift+Enter** adds a line.
 
-- **+ New chat** opens a fresh chat in the folder shown in **Files**.
-- **Send** continues the current conversation. If you selected a different
-  agent, it opens in a separate tab in the original working directory. The
-  original agent stays open. Wait for its reply to finish before switching.
+Click the current window name to switch between open chats and terminals.
+Each keeps its own draft. Closing a window with **×** selects another running
+agent first, then a running terminal.
 
-On a switch, the new agent receives excerpts of the earlier user messages
-and replies with your first message. These excerpts can include selected
-document text and are saved in the new agent's own conversation history.
-Use **+ New chat** to start without sharing prior messages.
-
-With no tabs open, you can type a message and press **Enter** to start the
-displayed agent. **Shift+Enter** adds a line.
+To hand off a conversation, wait for the current reply to finish. Click the
+robot, choose an agent under **Continue this chat with**, and send your next
+message. The new agent opens in the original folder and receives excerpts
+of earlier messages and replies. These can include selected document text
+and become part of the new agent's saved history. The original chat stays
+open. Choose **New chat** to start without sharing earlier messages.
 
 Type `/` at the start of a message to browse commands for the active agent.
 Click a picker such as `/model` or use the arrow keys and **Enter** to open
@@ -70,7 +70,7 @@ close it there and choose **Retry**, or choose **Fork** to work on a copy.
 For raw output, click the terminal icon beside the message box. **Back to chat**
 restores the same draft and session. If Claude asks about folder trust, click
 **Review setup**, make your choice, and send your draft once setup is complete.
-Use **New terminal** beside **Agent sessions** in the right panel to open a plain shell in the folder
+Use **New terminal** beside the robot in the right panel to open a plain shell in the folder
 shown in **Files**. The top-right panel button shows or hides chats and terminals.
 
 ## Comment on a selection
@@ -91,10 +91,10 @@ without completion hooks use a pause in terminal output as a fallback.
 ## Phone browsers
 
 Open the same workspace link on your phone. Tap the top-right panel button
-to show your chats. Tap **New terminal** beside **Agent sessions** to start a shell.
+to show your chats. Tap the robot to start a chat or **New terminal** to start a shell.
 Type in the message box and tap **Send**.
 Use the arrow keys and **Enter** for choices inside the terminal. Each open
-terminal keeps its own draft while you switch tabs. If the connection drops,
+terminal keeps its own draft while you switch windows. If the connection drops,
 tap **Reconnect** to reattach without resending the draft.
 
 Tap an HTML file in **Files** to view it. On phones and HTTPS connections,
@@ -135,8 +135,8 @@ doesn't establish who made it. Use **Change history** to undo recorded changes.
 3. Enter an API key if required. **Find models** requests the server's
    `/models` list. Select a model with tool calling, or enter the exact ID
    manually if discovery is unavailable. Match the context window to the
-   server setting. Save your settings, choose **Pi** above the message box,
-   and click **+ New chat**.
+   server setting. Save your settings, click the robot, and choose **Pi**
+   under **New chat**.
 
 Pi runs file and shell tools on the workspace computer. Prompts, notebook
 context and tool results go to the configured server via streaming

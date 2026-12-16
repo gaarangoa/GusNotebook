@@ -235,8 +235,8 @@ def main():
 
         print("\n-- no terminal until you ask for one")
         check("no sessions", pg.evaluate("terms.length"), 0)
-        check("new chat input shown", pg.locator("#new-agent-input").is_visible(), True)
-        check("no tab row", pg.locator("#term-tabs .tterm").count(), 0)
+        check("no input before launch", pg.locator("#agent-pane .terminal-draft").count(), 0)
+        check("no window title", pg.locator("#window-switcher").is_visible(), False)
 
         print("\n-- creating a folder")
         pg.evaluate("setTimeout(newFolder, 0)")
@@ -618,8 +618,8 @@ def main():
         pg.wait_for_function("terms.length === 1", timeout=30000)
         check("rooted in the browsed dir", pg.evaluate("terms[0].cwd"),
               str(FIX.resolve()))
-        check("tab appeared", pg.locator("#term-tabs .tterm").count(), 1)
-        check("new chat input hidden", pg.locator("#new-agent-input").is_visible(), False)
+        check("window title appeared", pg.locator("#window-switcher").is_visible(), True)
+        check("one input", pg.locator("#agent-pane .terminal-draft").count(), 1)
         pg.wait_for_function(
             "terms[0].ws && terms[0].ws.readyState === 1", timeout=30000)
         check("socket connected", pg.evaluate("terms[0].ws.readyState"), 1)
@@ -653,6 +653,7 @@ def main():
         pg.wait_for_function("activeTab().name === 'analysis.ipynb'")
         go_to(pg, DEEP)
         pg.click("#new-chat")
+        pg.click("#agent-menu [data-action=new][data-kind=claude]")
         pg.wait_for_function("terms.length === 3", timeout=30000)
         check("new agent follows the Files directory", pg.evaluate("terms[2].cwd"),
               str(DEEP.resolve()))
@@ -665,12 +666,14 @@ def main():
         pg.evaluate("closeTerminal(terms[2].id)")
         pg.wait_for_function("terms.length === 2", timeout=20000)
 
-        check("agent provider picker offers all three CLIs",
-              pg.locator("#agent-kind option:enabled").all_text_contents(),
-              ["Claude", "Codex", "Pi"])
+        pg.click('#new-chat')
+        check("agent menu offers all three CLIs",
+              pg.locator("#agent-menu [data-action=new]").all_inner_texts(),
+              ["Codex", "Pi", "Claude"])
+        pg.keyboard.press("Escape")
         if shutil.which("codex"):
-            pg.select_option("#agent-kind", "codex")
             pg.click('#new-chat')
+            pg.click('#agent-menu [data-action=new][data-kind=codex]')
             pg.wait_for_function("terms.length === 3", timeout=30000)
             check("picker launches Codex", pg.evaluate("terms[2].kind"), "codex")
             check("Codex follows the Files directory", pg.evaluate("terms[2].cwd"),
@@ -698,7 +701,7 @@ def main():
               pg.locator("#terminal-stack .term-host").count(), 1)
         pg.evaluate(f"closeTerminal('{ids[1]}')")
         pg.wait_for_function("terms.length === 0", timeout=20000)
-        check("back to the new chat input", pg.locator("#new-agent-input").is_visible(), True)
+        check("composer gone after last close", pg.locator("#agent-pane .terminal-draft").count(), 0)
 
         print("\n-- settings reachable from the title bar, on any kind of tab")
         # The toolbar gear hides with the toolbar on text/image tabs, so the one
@@ -943,9 +946,9 @@ def main():
         check("kernel controls still there", "Stop" in labels and "Restart kernel" in labels, True)
         check("bottom add-row removed", pg.locator(".add-row button").count(), 0)
 
-        print("\n-- the + tab is where you create things")
-        check("+ tab is last in the strip", pg.evaluate(
-            "document.getElementById('tabs').lastElementChild.id"), "tab-new")
+        print("\n-- the + button is where you create things")
+        check("documents precede creation button", pg.evaluate(
+            "document.getElementById('tabs').getBoundingClientRect().right <= document.getElementById('tab-new').getBoundingClientRect().left"), True)
         check("the removed file-panel buttons are gone",
               [t.strip() for t in pg.locator(".files-head button").all_inner_texts()
                if t.strip().startswith("+")], [])
@@ -957,8 +960,7 @@ def main():
         check("icons present",
               pg.locator("#new-menu .ni svg.icon").count(),
               5)
-        pg.keyboard.press("Escape")
-        pg.click(".app-header", position={"x": 5, "y": 5})
+        pg.click("#tabs", position={"x": 1, "y": 1})
         pg.wait_for_timeout(300)
         check("clicking away closes the menu",
               pg.locator("#new-menu").is_visible(), False)
@@ -986,14 +988,14 @@ def main():
         check("pane background is light", lum(pg.evaluate(
             "getComputedStyle(document.querySelector('.right')).backgroundColor")),
             lambda v: v > 200)
-        check("agent selector text is dark", lum(pg.evaluate(
-            "getComputedStyle(document.querySelector('.chat-controls .agent-name')).color")),
+        check("agent launcher icon is dark", lum(pg.evaluate(
+            "getComputedStyle(document.querySelector('#new-chat')).color")),
             lambda v: v < 140)
 
         print("\n-- a terminal is a shell, Claude is Claude")
         go_to(pg, FIX)
-        pg.select_option('#agent-kind', 'claude')
         pg.click('#new-chat')
+        pg.click('#agent-menu [data-action=new][data-kind=claude]')
         pg.wait_for_function("terms.length === 1")
         pg.get_by_role("button", name="New terminal in the directory shown in Files", exact=True).click()
         pg.wait_for_function("terms.length >= 2", timeout=20000)

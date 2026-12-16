@@ -353,7 +353,7 @@ async function reloadWorkspace() {
   }
   terms = [];
   activeTerm = null;
-  window.AgentChat?.sync();
+  renderTermTabs();
   tabs = [];
   active = null;
   cells = [];

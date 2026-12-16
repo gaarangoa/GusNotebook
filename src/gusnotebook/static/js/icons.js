@@ -15,6 +15,7 @@ const ICON_PATHS = {
   shell: '<rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/>',
   comment: '<path d="M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-8l-6 4v-5a3 3 0 0 1-1-2V7a3 3 0 0 1 3-3Z"/><path d="M7 9h10M7 13h6"/>',
   pi: '<path d="M3 8q1-3 4-3h14M9 5c0 8-1 12-4 14M16 5v11a3 3 0 0 0 5 2"/>',
+  robot: '<rect x="4" y="7" width="16" height="13" rx="4"/><path d="M12 7V3H9M1.5 12v3M22.5 12v3M9 12v2M15 12v2"/>',
   agent: '<path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z"/>',
   environment: '<path d="m12 3 9 5v8l-9 5-9-5V8zM3 8l9 5 9-5M12 13v8"/>',
   settings: '<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>',

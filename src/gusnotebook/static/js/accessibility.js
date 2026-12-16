@@ -126,7 +126,6 @@ document.addEventListener('keydown', event => {
       : (at + (event.key === 'ArrowRight' ? 1 : -1) + items.length) % items.length;
     const chosen = items[next]; chosen?.click();
     if (list.id === 'tabs') document.querySelector('#tabs .tab.active')?.focus();
-    else if (list.id === 'term-tabs') document.querySelector('#term-tabs .tterm.active')?.focus();
     else chosen?.focus();
     return;
   }
@@ -138,9 +137,5 @@ document.addEventListener('keydown', event => {
 for (const button of document.querySelectorAll('button')) {
   if (!button.hasAttribute('aria-label') && button.title) button.setAttribute('aria-label', button.title);
   if (!button.textContent.trim() && !button.hasAttribute('aria-label')) button.setAttribute('aria-label', 'Close dialog');
-}
-for (const list of ['term-tabs']) {
-  document.getElementById(list).setAttribute('role', 'tablist');
-  document.getElementById(list).setAttribute('aria-label', 'Open terminals');
 }
 syncModals();

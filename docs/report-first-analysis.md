@@ -7,7 +7,7 @@ Python analysis and complete D3 rendering code live in ordinary Jupyter cells.
 The agent runs those cells and embeds their actual outputs into the requested
 HTML layout. A figure links back to its generating cell.
 
-Select an agent above the message box and click **+ New chat**.
+Click the robot at the top of the chat panel and choose an agent under **New chat**.
 Project instructions apply automatically in
 registered project folders and subfolders. Outside them, the normal notebook/HTML
 workflow applies. Changing browser tabs does not change the terminal's context.

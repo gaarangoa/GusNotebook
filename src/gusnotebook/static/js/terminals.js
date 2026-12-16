@@ -32,104 +32,177 @@ function terminalFontSize(kind) {
   return agentIcons.has(kind) ? Math.max(10, size - 1) : size;
 }
 
-// A running server may still have the previous toolbar template cached.
-const oldAgentBar = document.querySelector('#agent-pane > .bar');
-if (!document.querySelector('#agent-pane > .chat-header')) {
-  const header = document.createElement('div');
-  header.className = 'chat-header';
-  const tabs = document.getElementById('term-tabs');
-  const historyButton = document.getElementById('agent-history-button');
-  historyButton.className = '';
-  historyButton.title = 'Agent sessions';
-  historyButton.innerHTML = icon('comment');
-  tabs.before(header);
-  header.append(tabs, historyButton);
-}
-const oldShellButton = document.getElementById('sidebar-terminal') || oldAgentBar?.querySelector('button[onclick*="shell"]');
-if (oldShellButton) {
-  oldShellButton.className = '';
-  oldShellButton.id = 'new-terminal';
-  oldShellButton.setAttribute('aria-controls', 'terminal-stack');
-  oldShellButton.innerHTML = icon('shell');
-  document.getElementById('agent-history-button').after(oldShellButton);
-}
-if (oldAgentBar) {
+// Build the header once, including on servers still serving the older tab strip.
+const agentPane = document.getElementById('agent-pane');
+const chatHeader = agentPane.querySelector('.chat-header') || document.createElement('div');
+if (!chatHeader.isConnected) {
+  chatHeader.className = 'chat-header';
+  agentPane.querySelector('.bar')?.remove();
+  agentPane.prepend(chatHeader);
   document.getElementById('toggle-terminal').innerHTML = icon('panel');
-  oldAgentBar.remove();
 }
+document.getElementById('sidebar-terminal')?.remove();
+document.querySelector('#sidebar-rail #agent-history-button')?.remove();
+chatHeader.innerHTML = `
+  <div id="term-tabs" hidden>
+    <button type="button" id="window-switcher" aria-haspopup="menu" aria-expanded="false" aria-controls="window-menu">
+      <span class="window-kind"></span><span class="tn"></span>${icon('chevronDown')}
+    </button>
+    <button type="button" id="close-window" title="Close window">${icon('close')}</button>
+  </div>
+  <button type="button" id="new-chat" aria-label="New chat" title="New chat" aria-haspopup="menu"
+          aria-expanded="false" aria-controls="agent-menu">${icon('robot')}</button>
+  <button type="button" id="new-terminal" aria-label="New terminal in the directory shown in Files"
+          title="New terminal in the directory shown in Files" aria-controls="terminal-stack">${icon('shell')}</button>
+  <button type="button" id="agent-history-button" title="Agent session history" aria-label="Browse agent sessions"
+          aria-haspopup="dialog" aria-controls="agent-history-back">${icon('history')}</button>
+  <div class="term-menu" id="agent-menu" role="menu" aria-label="Choose an agent" hidden></div>
+  <div class="term-menu" id="window-menu" role="menu" aria-label="Open windows" hidden></div>`;
+const newChat = chatHeader.querySelector('#new-chat');
+const windowSwitcher = chatHeader.querySelector('#window-switcher');
+const closeWindowButton = chatHeader.querySelector('#close-window');
+chatHeader.querySelector('#new-terminal').onclick = () => openTerminal(null, 'shell');
+chatHeader.querySelector('#agent-history-button').onclick = () => AgentHistory.open();
+closeWindowButton.onclick = () => closeTerminal(activeTerm);
 
 try {
   const kind = localStorage.getItem(AGENT_KIND_KEY);
   if (agentIcons.has(kind)) preferredAgentKind = kind;
 } catch (e) {}
 
-// One picker follows the active composer. Each tab keeps its own input and draft.
-const chatControls = document.createElement('div');
-chatControls.className = 'chat-controls';
-chatControls.innerHTML = `
-  <label class="agent-select">
-    <span class="agent-name" aria-hidden="true"></span>${icon('chevronDown')}
-    <select id="agent-kind" aria-label="Select agent" title="Select an agent">
-      ${Object.entries(agentNames).map(([kind, name]) => `<option value="${kind}">${name}</option>`).join('')}
-    </select>
-  </label>
-  <button type="button" id="new-chat">${icon('plus')}New chat</button>
-  <div class="handoff-note" role="status" hidden></div>`;
-const agentPicker = chatControls.querySelector('select');
-const newChat = chatControls.querySelector('button');
 function selectedAgentKind(t) {
   return t?.nextKind || (agentIcons.has(t?.kind) ? t.kind : preferredAgentKind);
 }
 
-agentPicker.onchange = () => {
-  const kind = agentPicker.value, t = activeAgentTerm();
-  if (!agentIcons.has(kind)) return;
+function rememberAgentKind(kind) {
   preferredAgentKind = kind;
   try { localStorage.setItem(AGENT_KIND_KEY, kind); } catch (e) {}
-  if (t) t.nextKind = kind !== t.kind ? kind : null;
-  updateNewAgentInput();
-  syncChatControls();
-};
-newChat.onclick = () => startAgentChat(agentPicker.value);
+}
 
 function syncChatControls() {
-  const t = findTerm(activeTerm);
-  const form = t ? t.host.querySelector('.terminal-input') : document.getElementById('new-agent-input');
+  const t = activeAgentTerm();
+  if (!t) return;
+  const form = t.host.querySelector('.agent-input');
   if (!form) return;
-  // The desktop shell hides its mobile command form, so keep the launcher outside it.
-  const anchor = t?.kind === 'shell' ? form : form.querySelector('.terminal-compose');
-  if (chatControls.parentElement !== anchor.parentElement) anchor.before(chatControls);
   const kind = selectedAgentKind(t);
-  agentPicker.value = kind;
-  chatControls.dataset.kind = kind;
-  chatControls.querySelector('.agent-name').innerHTML = icon(agentIcons.get(kind)) + agentNames[kind];
-  newChat.title = 'New ' + agentNames[kind] + ' chat in the directory shown in Files';
-  const note = chatControls.querySelector('.handoff-note');
-  note.hidden = !t?.nextKind && !t?.handoff;
-  note.textContent = note.hidden ? '' :
-    'Send shares recent messages with ' + agentNames[kind] + '. New chat starts fresh.';
-  if (agentIcons.has(t?.kind)) {
-    form.querySelector('textarea').placeholder = 'Message ' + agentNames[kind] + '…';
-    t.updateInput();
-  }
+  form.querySelector('textarea').placeholder = 'Message ' + agentNames[kind] + '…';
+  const note = form.querySelector('.handoff-note');
+  note.hidden = !t.nextKind && !t.handoff;
+  note.querySelector('span').textContent = note.hidden ? '' : 'Send shares recent messages with ' + agentNames[kind] + '.';
+  t.updateInput();
 }
 
 const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
 
 function findTerm(id) { return terms.find(t => t.id === id); }
 
+// New windows in the same folder often share a title. Keep saved names intact.
+function windowLabel(t) {
+  const index = terms.filter(item => item.kind === t.kind && item.label === t.label).indexOf(t);
+  return index > 0 ? `${t.label} (${index + 1})` : t.label;
+}
+
+function closeTermMenu(restore = false) {
+  const menu = chatHeader.querySelector('.term-menu:not([hidden])');
+  if (!menu) return;
+  menu.hidden = true;
+  menu._opener.setAttribute('aria-expanded', 'false');
+  if (restore) menu._opener.focus({preventScroll:true});
+  menu.replaceChildren();
+}
+
+function toggleTermMenu(opener) {
+  const menu = document.getElementById(opener.getAttribute('aria-controls'));
+  const opening = menu.hidden;
+  closeTermMenu();
+  if (!opening) return;
+  const t = findTerm(activeTerm);
+  if (opener === newChat) {
+    const kinds = ['codex', 'pi', 'claude'];
+    const choices = (action, list) => list.map(kind => `
+      <button type="button" role="menuitem" tabindex="-1" data-action="${action}" data-kind="${kind}"
+              aria-label="${action === 'new' ? 'New ' + agentNames[kind] + ' chat' : 'Continue with ' + agentNames[kind]}">
+        ${icon(agentIcons.get(kind))}${agentNames[kind]}
+      </button>`).join('');
+    menu.innerHTML = '<div class="term-menu-title">New chat</div>' + choices('new', kinds);
+    if (t?.alive && agentIcons.has(t.kind)) {
+      menu.innerHTML += '<div class="term-menu-title">Continue this chat with</div>' +
+        choices('continue', kinds.filter(kind => kind !== t.kind));
+    }
+  } else {
+    menu.innerHTML = terms.map(item => {
+      const name = agentNames[item.kind] || 'Terminal';
+      const label = windowLabel(item);
+      const active = item === t;
+      return `<button type="button" role="menuitemradio" tabindex="-1" aria-checked="${active}"
+                    data-window="${escapeAttr(item.id)}" data-kind="${escapeAttr(item.kind)}"
+                    title="${escapeAttr(label)} · ${escapeAttr(item.cwd)}">
+        ${icon(agentIcons.get(item.kind) || 'shell')}
+        <span class="window-info"><strong>${escapeHtml(label)}</strong>
+          <small>${name}${item.alive ? '' : ' · Ended'} · ${escapeHtml(item.cwd)}</small>
+        </span>${active ? icon('check') : ''}
+      </button>`;
+    }).join('');
+  }
+  menu._opener = opener;
+  opener.setAttribute('aria-expanded', 'true');
+  menu.hidden = false;
+  const selected = menu.querySelector('[aria-checked="true"]') || menu.querySelector('button');
+  selected?.focus({preventScroll:true});
+  selected?.scrollIntoView({block:'nearest'});
+}
+
+for (const opener of [newChat, windowSwitcher]) {
+  opener.onclick = () => toggleTermMenu(opener);
+  opener.onkeydown = e => {
+    if (e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    toggleTermMenu(opener);
+  };
+}
+chatHeader.addEventListener('click', event => {
+  const item = event.target.closest('.term-menu button');
+  if (!item) return;
+  const {window:id, action, kind} = item.dataset;
+  closeTermMenu();
+  if (id) return focusTerm(id);
+  if (action === 'new') return startAgentChat(kind);
+  const t = activeAgentTerm();
+  if (!t) return;
+  t.nextKind = kind;
+  syncChatControls();
+  if (!phoneView.matches) window.AgentChat?.focus(t);
+});
+chatHeader.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && chatHeader.querySelector('.term-menu:not([hidden])')) {
+    event.preventDefault();
+    event.stopPropagation();
+    closeTermMenu(true);
+  }
+});
+function dismissTermMenu(event) {
+  const menu = chatHeader.querySelector('.term-menu:not([hidden])');
+  if (menu && !menu.contains(event.target) && !menu._opener.contains(event.target)) closeTermMenu();
+}
+document.addEventListener('pointerdown', dismissTermMenu, true);
+document.addEventListener('focusin', dismissTermMenu);
+
 function renderTermTabs() {
-  const visible = terms;
-  document.getElementById('term-tabs').innerHTML = visible.map(t => `
-    <div role="tab" data-kind="${escapeAttr(t.kind)}" tabindex="${t.id === activeTerm ? 0 : -1}" aria-selected="${t.id === activeTerm}" class="tterm ${t.id === activeTerm ? 'active' : ''} ${t.alive ? '' : 'dead'}"
-         onclick="focusTerm('${t.id}')" title="${escapeAttr(t.cwd)}">
-      <span class="ti">${icon(agentIcons.get(t.kind) || 'terminal')}</span>
-      <span class="tn">${escapeHtml(t.label)}</span>
-      <span class="tx" role="button" tabindex="0" aria-label="Close ${escapeAttr(t.label)} terminal" onclick="closeTerminal('${t.id}', event)">${icon('close')}</span>
-    </div>`).join('');
-  document.querySelector('#term-tabs .active')?.scrollIntoView({block:'nearest', inline:'nearest'});
-  for (const t of visible) t.updateInput?.();
-  updateNewAgentInput();
+  closeTermMenu();
+  const t = findTerm(activeTerm);
+  windowSwitcher.parentElement.hidden = !t;
+  if (t) {
+    const name = agentNames[t.kind] || 'Terminal';
+    const label = windowLabel(t);
+    windowSwitcher.dataset.kind = t.kind;
+    windowSwitcher.querySelector('.window-kind').innerHTML = icon(agentIcons.get(t.kind) || 'shell');
+    windowSwitcher.querySelector('.tn').textContent = label;
+    windowSwitcher.classList.toggle('dead', !t.alive);
+    windowSwitcher.title = name + ' · ' + label + ' · ' + t.cwd;
+    windowSwitcher.setAttribute('aria-label', 'Switch window, ' + name + ' · ' + label);
+    closeWindowButton.setAttribute('aria-label', 'Close ' + name + ' · ' + label);
+  }
+  for (const item of terms) item.updateInput?.();
   syncChatControls();
   window.AgentChat?.sync();
 }
@@ -397,21 +470,22 @@ async function waitForClaudeInput(t) {
 
 async function continueWithAgent(source, kind) {
   if (source.commandPanel?.active) throw new Error('Finish the open command first.');
-  if (source.id !== activeTerm || source.nextKind !== kind || agentPicker.disabled) {
+  if (source.id !== activeTerm || source.nextKind !== kind || newChat.disabled) {
     throw new Error('Check the selected agent and try again.');
   }
-  agentPicker.disabled = newChat.disabled = true;
+  newChat.disabled = true;
   try {
     const history = await AgentChat.handoff(source, kind);
     if (source !== activeAgentTerm() || source.nextKind !== kind) throw new Error('The active chat changed.');
     const target = await openTerminal(source.cwd, kind);
     if (!target) return;
     source.nextKind = null;
+    rememberAgentKind(kind);
     target.handoff = history;
     syncChatControls();
     return target;
   } finally {
-    agentPicker.disabled = newChat.disabled = false;
+    newChat.disabled = false;
   }
 }
 
@@ -486,10 +560,17 @@ function detachTerminal(id) {
   t.host.remove();
   terms.splice(i, 1);
   if (activeTerm === id) {
-    const visible = terms;
-    const next = visible[Math.min(i, visible.length - 1)];
-    activeTerm = next ? next.id : null;
-    if (next) focusTerm(next.id); else renderTermTabs();
+    // Prefer the next live agent, then a shell. At the end, step back
+    // through earlier windows. Leave exited sessions available for review.
+    const nearby = [...terms.slice(i), ...terms.slice(0, i).reverse()];
+    const next = nearby.find(item => item.alive && agentIcons.has(item.kind)) ||
+      nearby.find(item => item.alive) || nearby[0];
+    if (next) focusTerm(next.id);
+    else {
+      activeTerm = null;
+      renderTermTabs();
+      if (!agentPane.inert) newChat.focus({preventScroll:true});
+    }
   } else {
     renderTermTabs();
   }
@@ -606,58 +687,17 @@ function makeTerminalInput(agent, terminal) {
   return {form, field, submit, resize};
 }
 
-// Before the first tab exists, sending also launches the selected agent.
-function updateNewAgentInput() {
-  const previous = document.getElementById('new-agent-input');
-  if (previous && previous.dataset.workspace !== currentSession) previous.remove();
-  const placeholder = 'Message ' + agentNames[preferredAgentKind] + '…';
-  if (previous?.isConnected) {
-    previous.hidden = !!terms.length;
-    previous.querySelector('textarea').placeholder = placeholder;
-    return;
-  }
-  if (terms.length || !currentSession) return;
-  const {form, field, submit} = makeTerminalInput(true);
-  form.id = 'new-agent-input';
-  form.dataset.workspace = currentSession;
-  document.getElementById('agent-pane').append(form);
-  field.placeholder = placeholder;
-  field.oninput = () => { submit.disabled = !field.value.trim(); };
-  form.onsubmit = event => {
-    event.preventDefault();
-    if (submit.disabled || terms.length || form.dataset.workspace !== currentSession) return;
-    startAgentChat(preferredAgentKind, true);
-  };
-}
-
-// New chat always starts fresh. Only Send delivers a prelaunch draft.
-async function startAgentChat(kind, send = false) {
-  if (agentPicker.disabled || !agentIcons.has(kind)) return;
+// A robot-menu selection creates a fresh chat. No pre-launch composer.
+async function startAgentChat(kind) {
+  if (newChat.disabled || !agentIcons.has(kind)) return;
   const source = activeAgentTerm();
-  const form = terms.length ? null : document.getElementById('new-agent-input');
-  const field = form?.querySelector('textarea'), submit = form?.querySelector('[type=submit]');
-  agentPicker.disabled = newChat.disabled = true;
-  if (field) submit.disabled = field.readOnly = true;
+  rememberAgentKind(kind);
+  newChat.disabled = true;
   try {
     const t = await openTerminal(fileState.path, kind);
     if (t && source) source.nextKind = null;
-    if (!t || t.id !== activeTerm || !field?.isConnected || !field.value) return;
-    const text = field.value;
-    field.value = '';
-    field.style.height = '';
-    if (send) return t.sendDraft(text);
-    const draft = t.host.querySelector('.terminal-draft');
-    draft.value = text;
-    draft.dispatchEvent(new Event('input', {bubbles:true}));
   } finally {
-    agentPicker.disabled = newChat.disabled = false;
-    // On a failed launch or a setup dialog, still show the actual active agent.
-    updateNewAgentInput();
-    syncChatControls();
-    if (field) {
-      field.readOnly = false;
-      submit.disabled = !field.value.trim();
-    }
+    newChat.disabled = false;
   }
 }
 
@@ -665,7 +705,16 @@ async function startAgentChat(kind, send = false) {
 function wireTerminalInput(t) {
   const agent = agentIcons.has(t.kind);
   const {form, field, submit, resize} = makeTerminalInput(agent, t);
-  if (agent) t.commandPanel = window.AgentCommands?.wirePanel?.(t, field);
+  if (agent) {
+    t.commandPanel = window.AgentCommands?.wirePanel?.(t, field);
+    form.querySelector('.terminal-compose').insertAdjacentHTML('beforebegin',
+      '<div class="handoff-note" role="status" hidden><span></span><button type="button">Cancel</button></div>');
+    form.querySelector('.handoff-note button').onclick = () => {
+      t.nextKind = t.handoff = null;
+      syncChatControls();
+      field.focus();
+    };
+  }
   form.insertAdjacentHTML('afterbegin', `
     <div class="terminal-keys">
       <button type="button" data-key="esc">Esc</button>
@@ -708,6 +757,7 @@ function wireTerminalInput(t) {
   };
   t.updateInput = () => {
     const connected = canSend();
+    if (agent) form.hidden = !t.alive;
     field.disabled = !t.nextKind && (!t.alive || !!t.codexLocked);
     // Avoid summoning a second soft keyboard over xterm's invisible input.
     const nativeInput = agent && !t.host.classList.contains('chatting');

@@ -1,6 +1,6 @@
 # Agent sessions by folder
 
-Click **Agent sessions** (the speech bubble at the top of the chat panel).
+Click the history icon beside the terminal button at the top of the chat panel.
 Each time you open the picker, it selects the current **Files** folder and
 shows its sessions and those in all its subfolders, including collapsed branches.
 Choose **All sessions** to browse the computer running GusNotebook.
@@ -20,12 +20,13 @@ choose **Close and resume here** to stop that terminal and reopen the saved
 conversation with this workspace's instructions. This interrupts work running
 in that terminal. **Cancel** leaves it running. Other terminals stay open.
 
-To continue with a different agent, select it above the message box and send
-your next message. The new agent opens in the original folder and receives
-the first available request and recent exchanges. Long messages may be
+To continue with a different agent, click the robot, choose an agent under
+**Continue this chat with**, and send your next message. The new agent opens
+in the original folder and receives the first available request and recent
+exchanges. Long messages may be
 shortened, especially for Pi. The excerpts become part of that agent's saved
 conversation. Running commands and private tool output stay with the original
-agent. Use **+ New chat** for a fresh conversation in the **Files** folder.
+agent. Use **New chat** for a fresh conversation in the **Files** folder.
 
 Use the row's **History** button for a text preview. **All sessions** returns to the list. The history
 button stays available after resuming. The preview also offers **Resume in
@@ -34,7 +35,7 @@ terminal**, and remains available when the agent CLI is not installed.
 Use the **pencil** button to rename a conversation and the **trash** button to
 delete it. Both actions are also available in the preview. Names are saved in
 the agent's own history, remain after restarting GusNotebook, and update any
-open GusNotebook terminal tab for that conversation.
+open GusNotebook window for that conversation.
 
 Deletion asks for confirmation and permanently removes the selected conversation
 and its subagent history from the agent's local storage. It keeps notebooks and
