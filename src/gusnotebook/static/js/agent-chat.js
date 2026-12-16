@@ -1,0 +1,359 @@
+/* Chat is another view of the same session. The composer and xterm both
+ * stay mounted so changing views preserves input, scrollback and the PTY. */
+window.AgentChat = (() => {
+  const pane = document.getElementById('agent-pane');
+  let current, timer;
+  const visible = chat => !!chat && current === chat && !document.hidden && !pane.inert &&
+    chat.t.host.isConnected && chat.t.host.classList.contains('chatting');
+  const nearEnd = el => el.scrollHeight - el.scrollTop - el.clientHeight < 36;
+
+  function button(name, label) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    b.innerHTML = icon(name);
+    return b;
+  }
+
+  function create(t) {
+    const screen = t.host.querySelector('.term-screen');
+    const box = document.createElement('div');
+    box.className = 'chat-output';
+    screen.before(box);
+    box.append(screen);
+    const thread = document.createElement('section');
+    thread.className = 'agent-conversation';
+    thread.setAttribute('aria-label', agentNames[t.kind] + ' conversation');
+    thread.innerHTML = '<div class="chat-scroll" tabindex="0" aria-label="Conversation">' +
+      '<div class="chat-note" hidden>Showing recent messages</div>' +
+      '<div class="chat-messages" role="log" aria-label="Messages" aria-relevant="additions"></div>' +
+      '<div class="chat-status" role="status"></div></div>';
+    box.append(thread);
+    const scroll = thread.querySelector('.chat-scroll');
+    const log = thread.querySelector('.chat-messages');
+    const status = thread.querySelector('.chat-status');
+    const latest = button('down', 'Jump to latest message');
+    latest.className = 'chat-latest';
+    latest.hidden = true;
+    thread.append(latest);
+    const toggle = button('terminal', 'Show terminal'), stop = button('stop', 'Interrupt agent');
+    toggle.className = 'chat-switch';
+    stop.className = 'chat-stop';
+    stop.hidden = true;
+    const form = t.host.querySelector('.terminal-compose');
+    form.prepend(toggle);
+    form.lastElementChild.before(stop);
+    const chat = {t, screen, thread, scroll, log, status, latest, toggle, stop, form,
+      messages:[], follow:true, loading:true, pending:[]};
+    scroll.onscroll = () => {
+      if (!visible(chat)) return;
+      chat.follow = nearEnd(scroll);
+      latest.hidden = chat.follow;
+    };
+    latest.onclick = () => follow(chat);
+    new ResizeObserver(() => {
+      if (visible(chat) && chat.follow) follow(chat);
+    }).observe(scroll);
+    toggle.onclick = () => {
+      if (!chat.manual) return reveal(t);
+      chat.manual = false;
+      sync();
+      if (!phoneView.matches) focus(t);
+    };
+    stop.onclick = () => {
+      if (t.ws?.readyState !== WebSocket.OPEN || !t.alive) return;
+      t.ws.send('\x1b');
+      chat.interrupted = true;
+      paint(chat);
+    };
+    // Terminal output is a wake-up for providers that append transcript
+    // entries between prompt and completion hooks.
+    t.term.onWriteParsed(() => {
+      if (!visible(chat) || t.kind === 'pi' || chat.scheduled) return;
+      chat.scheduled = setTimeout(() => {
+        chat.scheduled = null;
+        if (!visible(chat)) return;
+        preview(chat);
+        if (Date.now() - (chat.checked || 0) > 350) refresh(chat);
+      }, 100);
+    });
+    return chat;
+  }
+
+  function follow(chat) {
+    chat.follow = true;
+    chat.scroll.scrollTop = chat.scroll.scrollHeight;
+    chat.latest.hidden = true;
+  }
+
+  function focus(t) {
+    if (current?.t !== t || !visible(current)) return false;
+    t.host.querySelector('.terminal-draft').focus({preventScroll:true});
+    return true;
+  }
+
+  function reveal(t) {
+    if (current?.t !== t) return;
+    current.manual = true;
+    sync();
+    if (!phoneView.matches) t.term.focus();
+  }
+
+  function sync() {
+    const t = activeAgentTerm();
+    const chat = t ? (t.conversation ||= create(t)) : null;
+    if (current && current !== chat) {
+      current.manual = false;
+      current.t.host.classList.add('chatting');
+      current.screen.inert = true;
+    }
+    current = chat;
+    clearTimeout(timer);
+    if (!chat) return;
+    const showing = !chat.manual;
+    t.host.classList.toggle('chatting', showing);
+    chat.screen.inert = showing;
+    t.term.textarea.inputMode = phoneView.matches && showing ? 'none' : 'text';
+    if (showing) {
+      chat.form.prepend(chat.toggle);
+      chat.toggle.innerHTML = icon('terminal');
+    } else {
+      chat.form.before(chat.toggle);
+      chat.toggle.innerHTML = icon('comment') + 'Back to chat';
+    }
+    chat.toggle.title = showing ? 'Show terminal' : 'Return to chat';
+    chat.toggle.setAttribute('aria-label', chat.toggle.title);
+    scheduleTerminalFit();
+    if (showing) {
+      if (chat.follow) follow(chat);
+      refresh(chat);
+    }
+  }
+
+  function renderReply(body, text, cwd) {
+    const fragment = renderMarkdownFileFragment(text);
+    for (const image of fragment.querySelectorAll('img')) image.replaceWith(image.alt || '');
+    for (const input of fragment.querySelectorAll('input')) input.disabled = true;
+    for (const link of fragment.querySelectorAll('a[href]')) {
+      const url = markdownFileUrl({path:cwd + '/chat.md'}, link.getAttribute('href'));
+      link.removeAttribute('href');
+      if (url?.protocol === 'file:') {
+        let path;
+        try { path = decodeURIComponent(url.pathname); } catch (_) { continue; }
+        link.href = BASE + '/api/files/download?' + new URLSearchParams({path});
+        link.onclick = event => { event.preventDefault(); openFile(path); };
+      } else if (url && ['https:', 'http:', 'mailto:'].includes(url.protocol)) {
+        link.href = url.href;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+      }
+    }
+    for (const diagram of fragment.querySelectorAll('.markdown-mermaid')) {
+      diagram.replaceWith(diagram.querySelector('.markdown-code'));
+    }
+    for (const copy of fragment.querySelectorAll('.markdown-code-copy')) {
+      copy.onclick = () => copyText(copy.closest('.markdown-code').querySelector('code').textContent, 'Code copied');
+    }
+    body.append(fragment);
+  }
+
+  function messageNode(chat, user) {
+    const node = document.createElement('article');
+    node.className = user ? 'chat-user' : 'chat-reply';
+    node.setAttribute('aria-label', user ? 'You' : agentNames[chat.t.kind]);
+    if (!user) {
+      const head = document.createElement('div'), copy = button('copy', 'Copy reply');
+      head.className = 'chat-author';
+      head.innerHTML = icon(agentIcons.get(chat.t.kind));
+      head.append(agentNames[chat.t.kind], copy);
+      copy.onclick = () => copyText(node.message.text, 'Reply copied');
+      node.append(head);
+    }
+    const body = document.createElement('div');
+    body.className = user ? 'chat-question' : 'chat-body md-rendered';
+    node.append(body);
+    return node;
+  }
+
+  function updateMessage(node, message, t) {
+    const old = node.message, body = node.lastElementChild;
+    if (old && old.text === message.text && !!old.streaming === !!message.streaming &&
+        old.truncated === message.truncated) return;
+    node.message = message;
+    node.classList.toggle('streaming', !!message.streaming);
+    if (message.streaming && old?.streaming && message.text.startsWith(old.text)) {
+      body.firstChild.appendData(message.text.slice(old.text.length));
+      return;
+    }
+    body.replaceChildren();
+    if (message.role === 'user') {
+      const [question, selection] = message.text.split(/\n\nGusNotebook selection · [0-9a-f]{16} · /);
+      body.textContent = question;
+      if (selection) {
+        const details = document.createElement('details'), title = document.createElement('summary');
+        title.textContent = 'Selected passage';
+        details.append(title, selection);
+        body.append(details);
+      }
+    } else if (message.streaming) {
+      body.textContent = message.text;
+    } else {
+      try { renderReply(body, message.text, t.cwd); }
+      catch (_) { body.textContent = message.text; }
+    }
+    if (message.truncated) {
+      const note = document.createElement('small');
+      note.textContent = 'Message shortened';
+      body.append(note);
+    }
+  }
+
+  function paint(chat) {
+    const {log, status, t, pending} = chat;
+    const messages = [...chat.messages, ...pending];
+    const last = messages.at(-1);
+    if (chat.preview && last?.role === 'user') {
+      messages.push({role:'assistant', text:chat.preview, streaming:true});
+    }
+    // Keep every unchanged turn, text selection and expanded passage intact.
+    messages.forEach((m, i) => {
+      let node = log.children[i];
+      if (node?.message?.role !== m.role) {
+        const next = messageNode(chat, m.role === 'user');
+        if (node) node.replaceWith(next);
+        else log.append(next);
+        node = next;
+      }
+      updateMessage(node, m, t);
+    });
+    while (log.childElementCount > messages.length) log.lastElementChild.remove();
+    const working = t.alive && !t.codexLocked && (chat.working || pending.length) && !chat.interrupted;
+    const waiting = pending.length && Date.now() - pending[0].at > 5000;
+    chat.stop.hidden = !working;
+    chat.thread.querySelector('.chat-note').hidden = !chat.truncated;
+    status.classList.toggle('busy', !!working && !waiting);
+    status.textContent = t.codexLocked ? '' : chat.error ? 'Could not load messages. Retrying…' :
+      !t.alive ? 'Session ended.' :
+      chat.interrupted ? 'Interrupt requested.' : waiting ? 'Waiting for the agent…' :
+      working ? (pending.length ? 'Sending…' : 'Working…') :
+      chat.loading ? 'Loading conversation…' : '';
+    if (chat.follow) follow(chat);
+    else chat.latest.hidden = nearEnd(chat.scroll);
+  }
+
+
+  // Claude and Codex can paint a reply before committing a transcript entry.
+  // Only preview a newly marked answer below the echoed question. Discard
+  // unrecognized layouts, menus, tool rows and activity indicators. This
+  // transient text never enters history and is never interpreted as Markdown.
+  function preview(chat) {
+    const {t, messages, pending} = chat;
+    const last = pending.at(-1) || messages.at(-1);
+    if (t.kind === 'pi' || t.codexLocked || !t.alive || (!chat.working && !pending.length) || last?.role !== 'user') return;
+    const buffer = t.term.buffer.active;
+    const question = last.text.trim().replace(/\s+/g, ' ').slice(0, 32);
+    if (!question) return;
+    const lines = [];
+    for (let i = Math.max(0, buffer.baseY - 120); i < buffer.baseY + t.term.rows; i++) {
+      const row = buffer.getLine(i);
+      if (!row) continue;
+      const line = row.translateToString(true);
+      if (row.isWrapped && lines.length) lines[lines.length - 1] += line;
+      else lines.push(line);
+    }
+    const prompt = t.kind === 'codex' ? /^\s*›\s+/ : /^\s*[❯>]\s+/;
+    const marker = t.kind === 'codex' ? /^\s*•\s+/ : /^\s*[⏺●]\s+/;
+    let found = false, text = '';
+    for (const line of lines) {
+      if (prompt.test(line) && line.trim().length > 1) {
+        const echo = line.replace(prompt, '').trim().replace(/\s+/g, ' ');
+        found = echo.startsWith(question) || (echo.length >= 12 && question.startsWith(echo));
+        text = '';
+      } else if (found && marker.test(line)) {
+        const start = line.replace(marker, '').trim();
+        text = /^(?:\w+\(|Ran |Explored\b|Edited |Called |Reading |Working\b|Thinking\b|Reasoning\b|Searching |Bash\b|Read\b|Write\b|Update\b|Tool\b|⎿)/i.test(start) ? '' : start;
+      } else if (text && /^\s{2,}\S/.test(line) && !/^\s*(?:[⎿│╰─✻✶✽·]|esc to |ctrl\+)/i.test(line)) {
+        text += ' ' + line.trim();
+      } else if (text) break;
+    }
+    if (text && text !== chat.preview && (!chat.preview || text.startsWith(chat.preview))) {
+      chat.preview = text.slice(0, 12000);
+      paint(chat);
+    }
+  }
+
+  async function refresh(chat) {
+    if (!visible(chat)) return;
+    if (chat.fetching) { chat.again = true; return; }
+    clearTimeout(timer);
+    chat.fetching = true;
+    chat.checked = Date.now();
+    try {
+      const suffix = chat.version ? '?since=' + encodeURIComponent(chat.version) : '';
+      const data = await api('/api/terminals/' + chat.t.id + '/chat' + suffix);
+      if (!visible(chat)) return;
+      chat.error = chat.loading = false;
+      if (data.partial) {
+        if (chat.messages.at(-1)?.streaming) chat.messages.pop();
+        const previous = chat.messages.at(-1);
+        if (previous?.role !== 'assistant' || previous.text.trim() !== data.partial.trim()) {
+          chat.messages.push({role:'assistant', text:data.partial, streaming:true});
+        }
+        chat.version = data.version;
+      } else if (!data.unchanged) {
+        chat.t.agent_session = data.session_id;
+        const accepted = data.messages.filter(m => m.role === 'user').at(-1);
+        const match = chat.pending.findIndex(p => accepted && p.text.trim() === accepted.text.trim() &&
+          (data.sequence > p.sequence || accepted.at !== p.previous));
+        if (match >= 0) chat.pending.splice(0, match + 1);
+        if (chat.sequence !== data.sequence) chat.interrupted = false;
+        chat.sequence = data.sequence;
+        chat.working = data.working;
+        chat.messages = data.messages;
+        chat.truncated = data.truncated;
+        chat.version = data.version;
+        if (!data.working || data.messages.at(-1)?.role === 'assistant') chat.preview = '';
+      }
+      paint(chat);
+    } catch (_) {
+      if (visible(chat)) { chat.error = true; paint(chat); }
+    } finally {
+      chat.fetching = false;
+      if (visible(chat) && chat.t.alive) {
+        const delay = chat.again ? 0 : chat.working || chat.pending.length ? 850 : 5000;
+        chat.again = false;
+        timer = setTimeout(() => refresh(chat), delay);
+      }
+    }
+  }
+
+  function sent(t, text) {
+    const chat = t.conversation;
+    if (!chat) return;
+    chat.interrupted = false;
+    chat.preview = '';
+    chat.pending.push({role:'user', text:text.slice(0, 12000), at:Date.now(), sequence:chat.sequence || 0,
+      previous:chat.messages.filter(m => m.role === 'user').at(-1)?.at});
+    if (visible(chat)) {
+      chat.follow = true;
+      paint(chat);
+      refresh(chat);
+    }
+  }
+
+  function activity(msg) {
+    const chat = findTerm(msg.terminal)?.conversation;
+    if (!chat) return;
+    // Model-backed commands (including skills) continue as normal turns.
+    if (msg.type === 'agent_chat') chat.t.commandPanel?.stop();
+    if (msg.type === 'agent_finished') chat.interrupted = false;
+    refresh(chat);
+  }
+  function resume() { refresh(current); }
+  document.addEventListener('appearance-change', sync);
+  document.addEventListener('visibilitychange', resume);
+  new MutationObserver(resume).observe(pane, {attributes:true, attributeFilter:['inert']});
+  sync();
+  return {sync, sent, activity, focus, reveal};
+})();

@@ -276,8 +276,10 @@ def cmd_prompt_context(args):
     """Report the provider's hook payload and print this turn's skills."""
     payload = json.load(sys.stdin)
     if args.finished:
-        # The Stop payload may contain the full response. Only send its turn ID.
-        payload = {"finished": True, "turn_id": payload.get("turn_id")}
+        # Only the public answer belongs in Chat. Leave other hook data with the provider.
+        answer = payload.get("last_assistant_message")
+        payload = {"finished": True, "turn_id": payload.get("turn_id"),
+                   "answer": answer[:12001] if isinstance(answer, str) else None}
     response = call("/api/prompt", "POST", payload, timeout=2)
     sys.stdout.write(response.get("skill_context", ""))
 

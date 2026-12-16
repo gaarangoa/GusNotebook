@@ -79,6 +79,7 @@ class AgentSessionTests(SessionFixture):
             stream.write('malformed json\n')
             stream.write(json.dumps(dict(type='response_item', payload=['malformed'])) + '\n')
             stream.write(json.dumps(dict(type='response_item', payload=dict(type='message', role='assistant', channel='analysis', content='private reasoning'))) + '\n')
+            stream.write(json.dumps(dict(type='response_item', payload=dict(type='message', role='user', content='<turn_aborted>interrupted</turn_aborted>'))) + '\n')
             stream.write(json.dumps(dict(type='response_item', payload=dict(type='message', role='assistant', content='Visible answer'))) + '\n')
         row = self.manager.find(self.work, 'codex', sid)
         preview = self.manager.preview(row)
@@ -219,6 +220,73 @@ class AgentSessionRouteTests(SessionFixture):
 
     def launch(self, provider, sid, cwd=None):
         return self.client.post('/api/terminals', json=dict(kind=provider, cwd=str(cwd or self.work), resume=sid))
+
+    @patch('gusnotebook.terminals.Session.start', lambda s: (setattr(s, 'alive', True) or s))
+    @patch('gusnotebook.terminals.codex_args', return_value=[])
+    @patch('gusnotebook.terminals.shutil.which', return_value='/fake/cli')
+    def test_chat_uses_attached_history_without_leaking_or_repeating_late_replies(self, which, args):
+        sid, path = write_session(self.codex, 'codex', self.work)
+        terminal = self.launch('codex', sid).json['id']
+        url = '/api/terminals/' + terminal + '/chat'
+        snapshot = self.client.get(url).json
+        self.assertEqual([m['role'] for m in snapshot['messages']], ['user', 'assistant'])
+        self.assertNotIn(str(path), json.dumps(snapshot))
+        self.assertEqual(self.client.get(url, query_string={'since': snapshot['version']}).json, {'unchanged': True})
+        other = self.runtime.store.create('Other', str(self.work), switch=False)
+        self.assertEqual(self.client.get(url, headers={'X-Session-Id': other.id}).status_code, 404)
+        self.assertEqual(self.client.get(url, headers={'X-Session-Id': 'stale'}).status_code, 404)
+        self.assertEqual(self.app.test_client().get(url).status_code, 401)
+        shell = self.client.post('/api/terminals', json={'kind': 'shell'}).json['id']
+        self.assertEqual(self.client.get('/api/terminals/' + shell + '/chat').status_code, 404)
+        headers = {'X-Terminal-Id': terminal}
+        self.assertEqual(self.client.post(url, headers=headers, json={'text': 'wrong agent'}).status_code, 403)
+        self.client.post('/api/prompt', headers=headers, json=dict(session_id=sid, turn_id='new', prompt='Question'))
+        self.client.post('/api/prompt', headers=headers, json=dict(finished=True, turn_id='old', answer='Wrong reply'))
+        self.assertTrue(self.client.get(url).json['working'])
+        self.client.post('/api/prompt', headers=headers, json=dict(finished=True, turn_id='new', answer='Answer'))
+        for written in (False, True):
+            if written:
+                with path.open('a') as log:
+                    for role, text in [('user', 'Question'), ('assistant', 'Answer')]:
+                        row = dict(type='response_item', payload=dict(type='message', role=role, content=text))
+                        log.write(json.dumps(row) + '\n')
+            data = self.client.get(url).json
+            self.assertFalse(data['working'])
+            self.assertEqual([m['text'] for m in data['messages']],
+                             ['Analyse the data', 'Here are the results.', 'Question', 'Answer'])
+
+    def test_live_text_is_transient_and_ignores_late_updates(self):
+        chat = terminals.LiveChat()
+        chat.start(None, 'turn', 'Prompt')
+        self.assertFalse(chat.update('other', 'Stale'))
+        version = chat.read(self.manager, 'pi')['version']
+        for text in ['Start', 'Start of a reply']:
+            self.assertTrue(chat.update('turn', text))
+            delta = chat.read(self.manager, 'pi', version)
+            self.assertNotIn('messages', delta)
+            self.assertEqual(delta['partial'], text)
+            version = delta['version']
+            result = chat.read(self.manager, 'pi')
+            self.assertEqual([m['text'] for m in result['messages']], ['Prompt', text])
+            self.assertTrue(result['messages'][-1]['streaming'])
+        chat.finish('turn', 'Final answer')
+        self.assertFalse(chat.update('turn', 'Duplicate'))
+        self.assertEqual([m['text'] for m in chat.read(self.manager, 'pi')['messages']], ['Prompt', 'Final answer'])
+
+    @patch('gusnotebook.terminals.Session.start', lambda s: (setattr(s, 'alive', True) or s))
+    @patch('gusnotebook.terminals.claude_args', return_value=[])
+    @patch('gusnotebook.terminals.shutil.which', return_value='/fake/cli')
+    def test_claude_readiness_is_scoped_and_survives_reattachment(self, which, args):
+        info = self.launch('claude', None).json
+        self.assertFalse(info['agent_ready'])
+        headers = {'X-Terminal-Id': info['id']}
+        other = self.runtime.store.create('Other', str(self.work), switch=False)
+        wrong = {**headers, 'X-Session-Id': other.id}
+        self.assertEqual(self.client.post('/api/prompt', headers=wrong, json={'ready': True}).status_code, 400)
+        url = '/api/terminals?session=mine'
+        self.assertFalse(self.client.get(url).json['terminals'][0]['agent_ready'])
+        self.assertEqual(self.client.post('/api/prompt', headers=headers, json={'ready': True}).status_code, 200)
+        self.assertTrue(self.client.get(url).json['terminals'][0]['agent_ready'])
 
     @patch('gusnotebook.terminals.Session.start', lambda s: (setattr(s, 'alive', True) or s))
     @patch('gusnotebook.terminals.codex_args', return_value=['-c', 'test=true'])

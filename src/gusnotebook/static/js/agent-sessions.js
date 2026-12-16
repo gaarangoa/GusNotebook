@@ -50,13 +50,17 @@ window.AgentHistory = (() => {
     opener?.focus();
   }
 
-  async function open() {
+  async function open({cwd = fileState.path, provider} = {}) {
     opener = document.activeElement;
-    if (folder !== fileState.path) {
+    if (folder !== cwd || provider) {
       el('query').value = '';
-      el('provider').value = '';
+      // Provider options normally arrive with the first catalog response.
+      if (provider && !Array.from(el('provider').options).some(option => option.value === provider)) {
+        el('provider').add(new Option(providerName({provider}), provider));
+      }
+      el('provider').value = provider || '';
     }
-    folder = fileState.path;
+    folder = cwd;
     activeFolder = folder;
     tree.openAt(folder);
     workspace = currentSession;
@@ -220,7 +224,7 @@ window.AgentHistory = (() => {
         const title = document.createElement('strong');
         title.textContent = row.title;
         const meta = document.createElement('span');
-        meta.textContent = `${providerName(row)} · ${date(row.updated)}${row.project ? ' · Project context' : ''}${row.running ? ' · Open in terminal' : ''}`;
+        meta.textContent = `${providerName(row)} · ${date(row.updated)}${row.project ? ' · Project context' : ''}${row.running ? ' · Running' : ''}`;
         view.append(title, meta);
         configure(view, !row.available, row.available
           ? `Open this session in ${row.cwd}`

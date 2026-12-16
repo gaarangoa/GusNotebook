@@ -83,6 +83,7 @@ def main():
             page.wait_for_function('findTerm(activeTerm)?.ws.readyState === 1')
             expect(page.locator('.term-host.on .xterm-rows')).to_contain_text('CLIPBOARDWORD')
             if kind != 'shell':
+                page.get_by_role('button', name='Show terminal', exact=True).click()
                 page.wait_for_selector('.term-host.on .compact-agent-rows')
             received = work / (('clipboard-shell' if kind == 'shell' else kind) + '-input')
             expected = b''

@@ -284,7 +284,12 @@ else:
         other.goto(url + '?session=' + target['id'], wait_until='domcontentloaded')
         other.wait_for_function('booted')
         other.locator('#toggle-terminal').click()
-        other.locator('#agent-history-button').click()
+        other.select_option('#agent-kind', 'codex')
+        composer = other.locator('#new-agent-input .terminal-draft')
+        composer.fill('/resume')
+        composer.press('Enter')
+        expect(other.locator('#agent-history-provider')).to_have_value('codex')
+        assert other.evaluate('terms.length') == 0
         other_row = other.locator('.agent-history-row').filter(has_text='PCA result notes')
         other_row.locator('.agent-history-view').click()
         expect(other.locator('#ask-title')).to_contain_text('Analysis')

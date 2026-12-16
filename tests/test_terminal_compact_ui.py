@@ -61,6 +61,7 @@ def main():
         page.wait_for_function('booted')
         for kind in ('codex', 'claude'):
             page.evaluate('kind => openTerminal(null, kind)', kind)
+            page.get_by_role('button', name='Show terminal', exact=True).click()
             page.wait_for_selector('.term-host.on .compact-agent-rows')
             rows = page.locator('.term-host.on .xterm-rows > div')
             expect(rows.filter(has_text='› hellow')).to_have_count(1)
@@ -114,6 +115,8 @@ def main():
         page.reload(wait_until='domcontentloaded')
         page.wait_for_function('typeof terms !== "undefined" && terms.length === 2 && terms.every(t => t.ws.readyState === 1)')
         page.evaluate('id => focusTerm(id)', terminal_id)
+        expect(page.locator('.term-host.on .term-screen')).to_be_hidden()
+        page.get_by_role('button', name='Show terminal', exact=True).click()
         expect(page.locator('.term-host.on .xterm-rows')).to_contain_text('Agent received: after-resize')
         page.wait_for_function('document.querySelectorAll(".term-host.on .compact-blank-row").length > 4')
         page.screenshot(path=str(Path(tempfile.gettempdir()) / 'gusnb-compact-agent.png'))

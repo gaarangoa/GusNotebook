@@ -118,15 +118,27 @@ def plugin_args():
         except OSError:
             plugin.cleanup()
             raise
-        _command_plugins[plugin.name] = plugin
+        # A running Claude keeps its launch-time copy even if the library
+        # changes. Keep the matching menu labels for reattached browsers.
+        commands = {f"{PLUGIN_NAME}:{s['id']}": s["description"][:120] or "Notebook skill"
+                    for s in entries}
+        _command_plugins[plugin.name] = (plugin, commands)
         return ["--plugin-dir", plugin.name]
+
+
+def plugin_commands(command):
+    with _lock:
+        for flag, path in zip(command, command[1:]):
+            if flag == "--plugin-dir" and path in _command_plugins:
+                return _command_plugins[path][1]
+    return {}
 
 
 def release_plugin(path):
     with _lock:
-        plugin = _command_plugins.pop(path, None)
-    if plugin:
-        plugin.cleanup()
+        entry = _command_plugins.pop(path, None)
+    if entry:
+        entry[0].cleanup()
 
 
 def _dirs():

@@ -105,6 +105,7 @@ es.onopen = () => {
     load().catch(err => flash(errText(err)));
     loadSessions();
     reconcileRunWaiters();
+    restoreClaudeReadiness().catch(() => {});
   }
   eventConnected = true;
 };
@@ -115,6 +116,14 @@ es.onerror = () => {
 };
 es.onmessage = (e) => {
   const msg = JSON.parse(e.data);
+  if (msg.type === 'agent_ready') {
+    if (msg.session === currentSession) markClaudeReady(findTerm(msg.terminal));
+    return;
+  }
+  if (msg.type === 'agent_chat' || msg.type === 'agent_finished') {
+    if (msg.session === currentSession) window.AgentChat?.activity(msg);
+    if (msg.type === 'agent_chat') return;
+  }
   if (msg.type === 'comment_started' || msg.type === 'agent_finished') {
     window.SelectionComments?.agentEvent(msg);
     return;

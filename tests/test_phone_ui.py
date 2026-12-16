@@ -88,6 +88,30 @@ def run(browser, device, url, work):
     draft.press('Enter')
     expected += b'\x1b[200~Second request\x1b[201~\r'
     eventually(lambda: received.read_bytes() == expected)
+    draft.tap()
+    draft.fill('/mod')
+    page.locator('.term-host.on .agent-commands').get_by_text('/model', exact=True).tap()
+    expect(draft).to_have_value('')
+    expected += b'\x1b[200~/model\x1b[201~\r'
+    eventually(lambda: received.read_bytes() == expected)
+    expect(rows).to_be_hidden()
+    panel = page.locator('.term-host.on .agent-command-panel')
+    def output(text):
+        page.evaluate("text => new Promise(done => findTerm(activeTerm).term.write(text, done))", text)
+    output('\x1b[2J\x1b[HSelect Model\r\n› 1. Fast\r\n  2. Careful\r\nenter select · esc back')
+    panel.get_by_role('button', name='Careful').tap()
+    expected += b'\x1b[B'
+    eventually(lambda: received.read_bytes() == expected)
+    output('\x1b[2J\x1b[HSelect Model\r\n  1. Fast\r\n› 2. Careful\r\nenter select · esc back')
+    expect(panel.locator('[aria-pressed=true]')).to_have_text('Careful')
+    panel.get_by_role('button', name='Enter').tap()
+    expected += b'\r'
+    eventually(lambda: received.read_bytes() == expected)
+    output('\x1b[2J\x1b[H› ')
+    expect(panel).to_be_hidden()
+    expect(draft).to_be_visible()
+    page.get_by_role('button', name='Show terminal', exact=True).tap()
+    expect(draft).to_be_hidden()
     for key, seq in [('up',b'\x1b[A'), ('enter',b'\r'), ('esc',b'\x1b'), ('interrupt',b'\x03')]:
         page.locator('.term-host.on [data-key="'+key+'"]').tap()
         expected += seq

@@ -37,6 +37,7 @@ import threading
 from collections import deque
 
 from . import bus, environments, pi_agent, shell_startup
+from .agent_sessions import LiveChat
 
 # Scrollback kept per session so a reattaching client sees recent history.
 # Agent TUIs redraw on resize, so this only has to cover a screen or
@@ -366,6 +367,10 @@ FOCUS_HOOK = """#!/bin/sh
 # current target as context on every prompt.
 NB_URL=${{NB_URL:-{url}}}
 export NB_URL
+if [ "$1" = ready ]; then
+  echo '{{"ready":true}}' | {nb} prompt-context >/dev/null 2>&1
+  exit 0
+fi
 if [ "$1" = finish ]; then
   {nb} prompt-context --finished >/dev/null 2>&1
   exit 0
@@ -434,7 +439,7 @@ def session_settings_file(restrictions=None):
     """Write the target-injection hook and the settings file that configures it.
 
     One file carries both things a Claude session needs from a settings JSON:
-    the `UserPromptSubmit` hook, and the user's `permissions.deny` rules. They
+    the session and prompt hooks, and the user's `permissions.deny` rules. They
     share a file because Claude Code takes one `--settings`, and because both
     are app-owned and both are deleted together when the session closes.
 
@@ -455,6 +460,7 @@ def session_settings_file(restrictions=None):
     try:
 
         spec = {"hooks": {
+            "SessionStart": [{"hooks": [{"type": "command", "command": shlex.quote(script) + " ready"}]}],
             "UserPromptSubmit": [{"hooks": [{"type": "command", "command": script}]}],
             "Stop": [{"hooks": [{"type": "command", "command": shlex.quote(script) + " finish"}]}],
         }}
@@ -573,6 +579,13 @@ class Session:
             self.kind = "pi"
         else:
             self.kind = "claude"
+        # Claude's folder trust menu already accepts bracketed paste and Return.
+        # Wait for SessionStart before letting a composer submit either.
+        self.agent_ready = self.kind != "claude"
+        if self.kind == "claude":
+            from . import skills
+            self.skill_commands = skills.plugin_commands(self.command)
+        self.chat = LiveChat() if self.kind in AGENT_KINDS else None
         self.label = label or os.path.basename(self.cwd.rstrip("/")) or "/"
         self.python = python  # the notebook's selected interpreter, for venv activation
         self.workspace = workspace
@@ -892,6 +905,8 @@ class Session:
             # "shell", "claude", or "codex": the browser icons the tab by this, so a
             # session reattached after a reload still shows what it is.
             "kind": self.kind,
+            "agent_ready": self.agent_ready,
+            "skill_commands": getattr(self, "skill_commands", {}),
             "workspace": self.workspace,
             "project": self.project,
             "agent_session": getattr(self, "agent_session", None),

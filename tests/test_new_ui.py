@@ -235,7 +235,7 @@ def main():
 
         print("\n-- no terminal until you ask for one")
         check("no sessions", pg.evaluate("terms.length"), 0)
-        check("empty state shown", pg.locator("#term-empty").is_visible(), True)
+        check("new chat input shown", pg.locator("#new-agent-input").is_visible(), True)
         check("no tab row", pg.locator("#term-tabs .tterm").count(), 0)
 
         print("\n-- creating a folder")
@@ -619,7 +619,7 @@ def main():
         check("rooted in the browsed dir", pg.evaluate("terms[0].cwd"),
               str(FIX.resolve()))
         check("tab appeared", pg.locator("#term-tabs .tterm").count(), 1)
-        check("empty state hidden", pg.locator("#term-empty").is_visible(), False)
+        check("new chat input hidden", pg.locator("#new-agent-input").is_visible(), False)
         pg.wait_for_function(
             "terms[0].ws && terms[0].ws.readyState === 1", timeout=30000)
         check("socket connected", pg.evaluate("terms[0].ws.readyState"), 1)
@@ -699,7 +699,7 @@ def main():
               pg.locator("#terminal-stack .term-host").count(), 1)
         pg.evaluate(f"closeTerminal('{ids[1]}')")
         pg.wait_for_function("terms.length === 0", timeout=20000)
-        check("back to the empty state", pg.locator("#term-empty").is_visible(), True)
+        check("back to the new chat input", pg.locator("#new-agent-input").is_visible(), True)
 
         print("\n-- settings reachable from the title bar, on any kind of tab")
         # The toolbar gear hides with the toolbar on text/image tabs, so the one
@@ -2056,7 +2056,7 @@ def main():
         check("and the stylesheet and scripts beside it",
               [(pkg_dir / "static" / "app.css").is_file(),
                sorted(p.name for p in (pkg_dir / "static" / "js").glob("*.js"))],
-              [True, ["accessibility.js", "accounts.js", "actions.js", "agent-session-folders.js",
+              [True, ["accessibility.js", "accounts.js", "actions.js", "agent-chat.js", "agent-commands.js", "agent-session-folders.js",
                       "agent-sessions.js", "appearance.js", "auth.js", "browser.js", "cells.js",
                       "comment-ranges.js", "core.js", "editor.js", "environments.js", "events.js", "git.js", "gspy-editor.js",
                       "gspy.js", "history.js", "icons.js", "json-view.js", "layout.js", "markdown.js",

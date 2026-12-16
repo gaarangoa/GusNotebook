@@ -345,15 +345,15 @@ function openSessionWindow(sid, ev) {
 async function reloadWorkspace() {
   const cached = workspaceViews.get(currentSession) || null;
   workspaceViews.delete(currentSession);
-  // Detach each xterm individually — #term-empty lives inside the stack, and
-  // emptying the whole container would delete the empty-state element with it.
   for (const t of terms) {
+    t.commandPanel?.stop();
     try { t.ws && t.ws.close(); } catch (e) {}
     try { t.term.dispose(); } catch (e) {}
     if (t.host) t.host.remove();
   }
   terms = [];
   activeTerm = null;
+  window.AgentChat?.sync();
   tabs = [];
   active = null;
   cells = [];

@@ -369,6 +369,10 @@ window.SelectionComments = (() => {
       flash('Comment sent to ' + terminal.kind);
     } catch (err) {
       if (current !== item) return;
+      if (err.terminal) {
+        item.target.terminal = err.terminal;
+        item.setup = true;
+      }
       error.textContent = errText(err);
       error.hidden = false;
       layout();
@@ -381,6 +385,7 @@ window.SelectionComments = (() => {
   document.addEventListener('selectionchange', scan);
   document.addEventListener('select', scan, true);
   document.addEventListener('pointerdown', event => {
+    if (current?.setup && current.target?.terminal.host.contains(event.target)) return;
     if (!popup.contains(event.target) && !sending) dismiss();
   }, true);
   document.addEventListener('keydown', event => {

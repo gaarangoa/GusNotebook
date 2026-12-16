@@ -24,6 +24,7 @@ document.fonts.load('12px "IBM Plex Mono"').then(fonts => {
 const AGENT_KIND_KEY = 'gusnotebook-agent-kind';
 
 const agentIcons = new Map([['claude', 'agent'], ['codex', 'code'], ['pi', 'pi']]);
+const agentNames = {claude:'Claude', codex:'Codex', pi:'Pi'};
 
 function terminalFontSize(kind) {
   const size = AppAppearance.get().fontSize;
@@ -33,6 +34,7 @@ function terminalFontSize(kind) {
 function rememberAgentKind() {
   const kind = document.getElementById('agent-kind').value;
   try { localStorage.setItem(AGENT_KIND_KEY, kind); } catch (e) {}
+  updateNewAgentInput();
 }
 
 function restoreAgentKind() {
@@ -60,11 +62,12 @@ function renderTermTabs() {
       <span class="tn">${escapeHtml(t.label)}</span>
       <span class="tx" role="button" tabindex="0" aria-label="Close ${escapeAttr(t.label)} terminal" onclick="closeTerminal('${t.id}', event)">${icon('close')}</span>
     </div>`).join('');
-  document.getElementById('term-empty').classList.toggle('off', visible.length > 0);
   if (phoneView.matches) {
     document.querySelector('#term-tabs .active')?.scrollIntoView({block:'nearest', inline:'nearest'});
   }
   for (const t of visible) t.updateInput?.();
+  updateNewAgentInput();
+  window.AgentChat?.sync();
 }
 
 /** The server infers project context from this directory, never the active tab. */
@@ -104,7 +107,8 @@ function openTerminalHere(kind) {
 /** Build the xterm for a session and wire it to its PTY. */
 function attachTerm(info, starting = false) {
   const host = document.createElement('div');
-  host.className = 'term-host';
+  // The PTY must never paint or receive focus before Chat attaches.
+  host.className = agentIcons.has(info.kind) ? 'term-host chatting' : 'term-host';
   host.dataset.kind = info.kind;
   host.id = 'term-host-' + info.id;
   document.getElementById('terminal-stack').appendChild(host);
@@ -121,6 +125,7 @@ function attachTerm(info, starting = false) {
   host.appendChild(context);
   const screen = document.createElement('div');
   screen.className = 'term-screen';
+  screen.inert = agentIcons.has(info.kind);
   host.appendChild(screen);
 
   const term = new window.Terminal({
@@ -147,7 +152,8 @@ function attachTerm(info, starting = false) {
     }).catch(error => console.warn('Compact terminal display unavailable:', error));
   }
 
-  const t = {...info, term, fit, host, ws: null, piReady: !starting};
+  const t = {...info, term, fit, host, ws: null, piReady: !starting,
+             startupDeadline: starting ? Date.now() + 3000 : 0};
   terms.push(t);
   wireTerminalClipboard(t);
   wireTerminalInput(t);
@@ -180,7 +186,6 @@ function attachTerm(info, starting = false) {
 
   term.onData(d => { if (t.ws?.readyState === WebSocket.OPEN) t.ws.send(d); });
   connectTerminal(t);
-  focusTerm(info.id);
   return t;
 }
 
@@ -198,11 +203,16 @@ function connectTerminal(t) {
     // The server replays scrollback on each attachment.
     if (reconnecting) t.term.reset();
     t.updateInput();
+    if (claudeStarting(t)) restoreClaudeReadiness().catch(() => {});
     if (activeTerm === t.id) fitTerm();
   };
   ws.onmessage = (ev) => t.term.write(
     ev.data instanceof ArrayBuffer ? new Uint8Array(ev.data) : ev.data);
-  ws.onclose = () => { if (t.host.isConnected) t.updateInput(); };
+  ws.onclose = () => {
+    if (t.ws !== ws) return;
+    t.commandPanel?.stop();
+    if (t.host.isConnected) t.updateInput();
+  };
 }
 
 function focusTerm(id) {
@@ -212,7 +222,10 @@ function focusTerm(id) {
   for (const other of terms) other.host.classList.toggle('on', other.id === id);
   renderTermTabs();
   fitTerm();
-  if (!phoneView.matches) t.term.focus();
+  if (!phoneView.matches) {
+    if (t.host.classList.contains('chatting')) window.AgentChat?.focus(t);
+    else t.term.focus();
+  }
 }
 
 function activeAgentTerm() {
@@ -274,7 +287,50 @@ function promptAgent(path) {
   return terms.find(t => t.project && eligible(t)) || terms.find(eligible) || null;
 }
 
-async function sendPromptToAgent(text, {terminal = promptAgent(active), cwd = null,
+function claudeStarting(t) {
+  return t?.kind === 'claude' && t.alive && !t.agent_ready;
+}
+
+function markClaudeReady(t) {
+  if (!claudeStarting(t)) return;
+  t.agent_ready = true;
+  if (t.conversation) t.conversation.manual = false;
+  t.updateInput();
+  window.AgentChat?.sync();
+}
+
+async function restoreClaudeReadiness() {
+  // SessionStart may have arrived while the event stream was disconnected.
+  const waiting = terms.filter(claudeStarting);
+  if (!waiting.length) return;
+  const data = await api('/api/terminals?session=mine');
+  for (const t of waiting) {
+    if (findTerm(t.id) === t && data.terminals.some(info => info.id === t.id && info.agent_ready)) {
+      markClaudeReady(t);
+    }
+  }
+}
+
+async function waitForClaudeInput(t) {
+  // The trust dialog itself enables paste mode. Only SessionStart (or an
+  // accepted manual prompt) can unlock submission, never a timer or screen text.
+  const deadline = Date.now() + 5000;
+  while (t.alive && t.ws.readyState === WebSocket.OPEN && Date.now() < deadline) {
+    // A reattached terminal can have rotated the original paste marker out
+    // of scrollback. Its server-side readiness survives the reconnect.
+    if (t.agent_ready && (!t.startupDeadline || t.term.modes.bracketedPasteMode)) {
+      t.startupDeadline = 0;
+      return;
+    }
+    if (t.setupRequired) break;
+    await new Promise(resolve => setTimeout(resolve, 60));
+  }
+  const error = new Error('Finish Claude setup in the terminal, then send again.');
+  error.terminal = t;
+  throw error;
+}
+
+async function sendPromptToAgent(text, {terminal = promptAgent(active), cwd = null, direct = false,
                                        kind = document.getElementById('agent-kind').value} = {}) {
   const path = active, workspace = currentSession;
   let t = terminal;
@@ -282,25 +338,43 @@ async function sendPromptToAgent(text, {terminal = promptAgent(active), cwd = nu
     t = await openTerminal(cwd, kind || 'claude');
   }
   await waitForTermSocket(t);
-  if (t.kind === 'pi') await waitForPiInput(t);
-  else if (!terminal) {
+  const socket = t.ws;
+  if (claudeStarting(t) && !direct && workspace === currentSession && findTerm(t.id) === t) {
+    ensurePanel('terminal');
+    focusTerm(t.id);
+  }
+  if (t.kind === 'claude') await waitForClaudeInput(t);
+  else if (t.kind === 'pi') await waitForPiInput(t);
+  else if (t.startupDeadline) {
     // A fresh socket can connect before the CLI has switched its PTY to raw
     // input. Wait for bracketed paste, with a fallback for simpler clients.
-    const deadline = Date.now() + 3000;
-    while (!t.term.modes.bracketedPasteMode && t.alive && Date.now() < deadline) {
+    while (!t.term.modes.bracketedPasteMode && t.alive && Date.now() < t.startupDeadline) {
       await new Promise(resolve => setTimeout(resolve, 40));
     }
+    t.startupDeadline = 0;
   }
-  if (workspace !== currentSession || active !== path || findTerm(t.id) !== t ||
-      !t.alive || !agentIcons.has(t.kind) || t.ws.readyState !== WebSocket.OPEN ||
-      (t.project && !ProjectWorkspace.ownsDocument(t.project, path))) {
+  if (workspace !== currentSession || findTerm(t.id) !== t ||
+      !t.alive || !agentIcons.has(t.kind) || t.ws !== socket || socket.readyState !== WebSocket.OPEN ||
+      (direct ? activeTerm !== t.id :
+        active !== path || (t.project && !ProjectWorkspace.ownsDocument(t.project, path)))) {
     throw new Error('The document or agent changed. Check the terminal and try again.');
   }
-  ensurePanel('terminal');
-  focusTerm(t.id);
+  if (!direct) {
+    ensurePanel('terminal');
+    focusTerm(t.id);
+  }
   // Quoted document text must never be able to end a paste or send control keys.
   const clean = text.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
-  t.ws.send('\x1b[200~' + clean + '\x1b[201~\r');
+  const command = direct && window.AgentCommands?.isCommand(text);
+  if (t.codexLocked) throw new Error('This Codex conversation is open in another app. Retry or fork it first.');
+  if (t.commandPanel?.active) throw new Error('Finish the open command first.');
+  if (command) t.commandPanel?.start(clean);
+  else t.commandPanel?.stop();
+  // Codex can absorb Return into a burst of keystrokes. Delimit the paste
+  // explicitly for commands as well as messages.
+  t.ws.send('\x1b[200~' + (command ? clean.trimEnd() : clean) + '\x1b[201~\r');
+  // Commands can open interactive pickers and never emit a prompt hook.
+  if (!command) window.AgentChat?.sent(t, clean);
   t.term.scrollToBottom();
   return t;
 }
@@ -310,6 +384,7 @@ function detachTerminal(id) {
   const i = terms.findIndex(t => t.id === id);
   if (i === -1) return false;
   const t = terms[i];
+  t.commandPanel?.stop();
   try { if (t.ws) t.ws.close(); } catch (e) {}
   t.term.dispose();
   t.host.remove();
@@ -336,11 +411,17 @@ async function closeTerminal(id, ev) {
 
 /** Reattach to sessions that were already running (page reload). */
 async function bootTerminals() {
+  const workspace = currentSession;
   try {
     // ?session=mine: another session's Claude keeps running server-side, but it
     // isn't this page's terminal and shouldn't appear in its tab strip.
     const data = await api('/api/terminals?session=mine');
-    for (const info of data.terminals || []) attachTerm(info);
+    if (workspace !== currentSession) return;
+    const saved = data.terminals || [];
+    for (const info of saved) if (!findTerm(info.id)) attachTerm(info);
+    // Restore once, without focusing each terminal while the page loads.
+    const initial = findTerm(activeTerm) || terms.findLast(t => agentIcons.has(t.kind) && t.alive) || terms.at(-1);
+    if (initial) return focusTerm(initial.id);
   } catch (err) { /* no terminals is the normal state */ }
   renderTermTabs();
 }
@@ -363,16 +444,116 @@ document.addEventListener('appearance-change', () => {
   for (const t of terms) {
     t.term.options.theme = AppAppearance.terminalTheme();
     t.term.options.fontSize = terminalFontSize(t.kind);
+    t.updateInput();
   }
   scheduleTerminalFit();
 });
 
-/* A native input for phone keyboards. Each terminal owns its unsent draft. */
-function wireTerminalInput(t) {
+// Both composers must preserve Shift+Enter and IME composition. Some mobile
+// keyboards report a line break without a corresponding keydown.
+function wireMessageEnter(form, field, completeCommand) {
+  let shiftEnter = false;
+  const enter = () => {
+    if (!completeCommand?.()) form.requestSubmit();
+  };
+  field.addEventListener('keydown', event => {
+    shiftEnter = event.key === 'Enter' && event.shiftKey;
+    if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    if (!event.repeat) enter();
+  });
+  field.addEventListener('beforeinput', event => {
+    if (event.inputType !== 'insertLineBreak' || !event.cancelable || event.isComposing || shiftEnter) return;
+    event.preventDefault();
+    enter();
+  });
+  field.addEventListener('keyup', () => { shiftEnter = false; });
+}
+
+// A single native text field for desktop and touch keyboards. An agent's
+// replies, tools and menus stay in its terminal.
+function makeTerminalInput(agent, terminal) {
   const form = document.createElement('form');
-  form.className = 'terminal-input';
+  form.className = agent ? 'terminal-input agent-input' : 'terminal-input';
   form.autocomplete = 'off';
   form.innerHTML = `
+    <div class="terminal-compose">
+      <textarea class="terminal-draft" rows="1" aria-label="Terminal input" autocorrect="off" autocapitalize="off"
+                spellcheck="false" enterkeyhint="send"></textarea>
+      <button type="submit" disabled>Send</button>
+    </div>`;
+  const field = form.querySelector('textarea'), submit = form.querySelector('[type=submit]');
+  if (agent) {
+    field.setAttribute('aria-label', 'Message agent');
+    field.title = 'Enter to send · Shift+Enter for a new line';
+    submit.setAttribute('aria-label', 'Send message');
+    submit.title = 'Send message (Enter)';
+    submit.innerHTML = icon('up');
+  }
+  const resize = () => {
+    const before = field.offsetHeight;
+    if (!before) return;
+    field.style.height = 'auto';
+    field.style.height = (field.scrollHeight + (agent ? 0 : 2)) + 'px';
+    if (before !== field.offsetHeight) scheduleTerminalFit();
+  };
+  field.addEventListener('input', resize);
+  // A panel resize or phone rotation can rewrap a draft without an input
+  // event. Ignore height-only changes caused by resizing the field itself.
+  let width = 0;
+  new ResizeObserver(([entry]) => {
+    const next = entry.contentRect.width;
+    if (next && next !== width && field.value) resize();
+    width = next;
+  }).observe(field);
+  const completeCommand = agent ? window.AgentCommands?.wire(form, field, terminal) : null;
+  wireMessageEnter(form, field, completeCommand);
+  return {form, field, submit, resize};
+}
+
+// Before the first tab exists, sending also launches the selected agent.
+function updateNewAgentInput() {
+  const previous = document.getElementById('new-agent-input');
+  if (previous && previous.dataset.workspace !== currentSession) previous.remove();
+  const kind = document.getElementById('agent-kind').value;
+  const placeholder = 'Message ' + agentNames[kind] + '…';
+  if (previous?.isConnected) {
+    previous.hidden = !!terms.length;
+    previous.querySelector('textarea').placeholder = placeholder;
+    return;
+  }
+  if (terms.length || !currentSession) return;
+  const {form, field, submit, resize} = makeTerminalInput(true);
+  form.id = 'new-agent-input';
+  form.dataset.workspace = currentSession;
+  document.getElementById('agent-pane').append(form);
+  field.placeholder = placeholder;
+  field.oninput = () => { submit.disabled = !field.value.trim(); };
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (submit.disabled || terms.length || form.dataset.workspace !== currentSession) return;
+    submit.disabled = field.readOnly = true;
+    try {
+      const t = await openTerminal(fileState.path, document.getElementById('agent-kind').value);
+      if (!t || t.id !== activeTerm || form.dataset.workspace !== currentSession) return;
+      const text = field.value;
+      field.value = '';
+      field.style.height = '';
+      await t.sendDraft(text);
+    } finally {
+      field.readOnly = false;
+      submit.disabled = !field.value.trim();
+      resize();
+    }
+  };
+}
+
+/* Each terminal owns its unsent draft, including while input is hidden. */
+function wireTerminalInput(t) {
+  const agent = agentIcons.has(t.kind);
+  const {form, field, submit, resize} = makeTerminalInput(agent, t);
+  if (agent) t.commandPanel = window.AgentCommands?.wirePanel?.(t, field);
+  form.insertAdjacentHTML('afterbegin', `
     <div class="terminal-keys">
       <button type="button" data-key="esc">Esc</button>
       <button type="button" data-key="tab">Tab</button>
@@ -381,86 +562,91 @@ function wireTerminalInput(t) {
       <button type="button" data-key="interrupt">Ctrl+C</button>
       <button type="button" data-key="enter">Enter</button>
     </div>
-    <div class="terminal-compose">
-      <textarea class="terminal-draft" rows="1" aria-label="Terminal input" autocorrect="off" autocapitalize="off"
-                spellcheck="false" enterkeyhint="send"></textarea>
-      <button type="submit">Send</button>
-    </div>
     <div class="terminal-connection" role="status" hidden>
       <span></span><button type="button" hidden>Reconnect</button>
-    </div>`;
+      <button class="review-setup" type="button" hidden>Review setup</button>
+    </div>`);
   t.host.appendChild(form);
-  const field = form.querySelector('textarea');
-  const submit = form.querySelector('[type=submit]');
   const status = form.querySelector('.terminal-connection');
   const reconnect = status.querySelector('button');
+  const review = status.querySelector('.review-setup');
+  review.onclick = () => window.AgentChat.reveal(t);
+  if (claudeStarting(t)) {
+    const watch = t.term.onWriteParsed(() => {
+      if (!claudeStarting(t) || t.setupRequired) return watch.dispose();
+      const b = t.term.buffer.active;
+      let text = '';
+      for (let row = 0; row < t.term.rows; row++) {
+        text += b.getLine(b.baseY + row)?.translateToString(true) || '';
+      }
+      if (/Quicksafetycheck:|Yes,Itrustthisfolder|Yes,Iaccept|Entertoconfirm/i.test(text.replace(/\s+/g, ''))) {
+        t.setupRequired = true;
+        t.updateInput();
+      }
+    });
+  }
   const keys = {esc:'\x1b', tab:'\t', up:'\x1b[A', down:'\x1b[B', interrupt:'\x03', enter:'\r'};
-  let busy = false, shiftEnter = false;
-  field.placeholder = t.kind === 'shell' ? 'Type a command' : 'Message ' + t.label;
-  const resize = () => {
-    field.style.height = 'auto';
-    field.style.height = (field.scrollHeight + 2) + 'px';
-    if (activeTerm === t.id) scheduleTerminalFit();
-  };
+  let busy = false;
+  field.placeholder = agent ? 'Message ' + agentNames[t.kind] + '…' : 'Type a command';
   const canSend = () => t.alive && t.ws?.readyState === WebSocket.OPEN;
+  const updateSubmit = () => {
+    submit.disabled = busy || !canSend() || claudeStarting(t) || !!t.codexLocked || !(agent ? field.value.trim() : field.value);
+  };
   t.updateInput = () => {
     const connected = canSend();
-    field.disabled = !t.alive;
+    field.disabled = !t.alive || !!t.codexLocked;
     // Avoid summoning a second soft keyboard over xterm's invisible input.
-    t.term.textarea.inputMode = phoneView.matches ? 'none' : 'text';
-    submit.disabled = busy || !connected || !field.value;
-    for (const key of form.querySelectorAll('[data-key]')) key.disabled = busy || !connected;
-    status.hidden = connected;
+    const nativeInput = agent && !t.host.classList.contains('chatting');
+    t.term.textarea.inputMode = phoneView.matches && !nativeInput ? 'none' : 'text';
+    updateSubmit();
+    for (const key of form.querySelectorAll('[data-key]')) key.disabled = !connected;
+    const setup = connected && claudeStarting(t);
+    review.hidden = !setup || !t.setupRequired;
+    status.hidden = connected && !setup;
     reconnect.hidden = !t.alive || t.ws?.readyState !== WebSocket.CLOSED;
     status.querySelector('span').textContent = !t.alive ? 'Terminal closed' :
+      setup ? (t.setupRequired ? 'Claude needs your decision.' : 'Starting Claude…') :
       connected ? '' : reconnect.hidden ? 'Connecting…' : 'Disconnected';
-    if (activeTerm === t.id && phoneView.matches) scheduleTerminalFit();
+    if (activeTerm === t.id) scheduleTerminalFit();
   };
   reconnect.onclick = () => connectTerminal(t);
-  field.addEventListener('input', () => {
-    submit.disabled = busy || !canSend() || !field.value;
-    resize();
-  });
+  field.addEventListener('input', updateSubmit);
   field.addEventListener('keydown', event => {
-    shiftEnter = event.key === 'Enter' && event.shiftKey;
-    if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
-    event.preventDefault();
-    if (!event.repeat) form.requestSubmit();
+    if (!agent && event.key === 'Escape' && !event.isComposing && !phoneView.matches) t.term.focus();
   });
-  // Some mobile IMEs report a line break without a corresponding keydown.
-  field.addEventListener('beforeinput', event => {
-    if (event.inputType !== 'insertLineBreak' || !event.cancelable || event.isComposing) return;
-    if (shiftEnter) return;
-    event.preventDefault();
-    form.requestSubmit();
-  });
-  field.addEventListener('keyup', () => { shiftEnter = false; });
   form.addEventListener('click', event => {
     const key = event.target.dataset.key;
-    if (key && !busy && canSend() && t.id === activeTerm) t.ws.send(keys[key]);
+    if (key && canSend() && t.id === activeTerm) t.ws.send(keys[key]);
   });
   form.onsubmit = async event => {
     event.preventDefault();
-    const text = field.value, socket = t.ws;
-    if (!text || busy || !canSend() || t.id !== activeTerm) return;
+    if (!submit.disabled) await t.sendDraft();
+  };
+  t.sendDraft = async initial => {
+    if (busy || t.id !== activeTerm) return;
+    if (initial !== undefined) {
+      field.value = initial;
+      resize();
+    }
+    const text = field.value;
+    if (!phoneView.matches && !claudeStarting(t)) field.focus({preventScroll:true});
     busy = true;
-    t.updateInput();
+    updateSubmit();
     try {
-      if (t.kind === 'pi') await waitForPiInput(t);
-      if (!canSend() || t.ws !== socket || t.id !== activeTerm || !t.host.isConnected) return;
-      // Honor the shell's paste mode. Agents expect one bracketed message,
-      // including pasted newlines, followed by one explicit Return.
-      if (t.kind === 'shell') t.term.paste(text);
-      else socket.send('\x1b[200~' + text.replaceAll('\x1b', '') + '\x1b[201~');
-      socket.send('\r');
+      if (agent) await sendPromptToAgent(text, {terminal:t, direct:true});
+      else {
+        if (!canSend()) return;
+        t.term.paste(text);
+        t.ws.send('\r');
+        t.term.scrollToBottom();
+      }
       if (field.value === text) field.value = '';
-      t.term.scrollToBottom();
       resize();
     } catch (err) {
-      flash('Could not send. ' + errText(err));
+      if (!claudeStarting(err.terminal)) flash('Could not send. ' + errText(err));
     } finally {
       busy = false;
-      t.updateInput();
+      updateSubmit();
     }
   };
 }

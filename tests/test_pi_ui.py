@@ -32,10 +32,14 @@ class ModelServer(BaseHTTPRequestHandler):
         self.send_header('Content-Type', 'text/event-stream')
         self.end_headers()
         answer = f'Local answer {len(self.server.prompts)}'
-        for delta, stop in [({'role': 'assistant', 'content': answer}, None), ({}, 'stop')]:
+        parts = ['Local ', 'answer 1'] if len(self.server.prompts) == 1 else [answer]
+        for delta, stop in [*[(dict(role='assistant', content=part), None) for part in parts], ({}, 'stop')]:
             chunk = dict(id='chatcmpl-test', object='chat.completion.chunk', created=1700000000,
                          model=body['model'], choices=[dict(index=0, delta=delta, finish_reason=stop)])
             self.wfile.write(('data: ' + json.dumps(chunk) + '\n\n').encode())
+            if delta.get('content') == 'Local ':
+                self.wfile.flush()
+                self.server.release_reply.wait(10)
         self.wfile.write(b'data: [DONE]\n\n')
 
 
@@ -47,6 +51,7 @@ def main():
     nbformat.write(nbformat.v4.new_notebook(cells=[nbformat.v4.new_code_cell('measurements = [5, 8]')]), notebook)
     with HTTPServer(('127.0.0.1', 0), ModelServer) as server, sync_playwright() as playwright:
         server.prompts = []
+        server.release_reply = threading.Event()
         threading.Thread(target=server.serve_forever, daemon=True).start()
         browser = launch_browser(playwright)
         page = browser.new_page()
@@ -71,6 +76,7 @@ def main():
         page.wait_for_function('cells.length === 1')
         page.evaluate("""api('/api/focus' + nbq(), {method:'POST', body:JSON.stringify({cell_id:cells[0].id})})""")
         # The initial request must submit on a cold launch, before any keystroke.
+        replies = page.locator('.term-host.on .chat-reply')
         for number in (1, 2):
             if number == 2:
                 page.click('#sidebar-skills')
@@ -87,7 +93,15 @@ def main():
                 expect(page.locator('.comment-glow')).to_be_visible()
             else:
                 page.evaluate("sendPromptToAgent('Review 1').then(() => true)")
+                try:
+                    expect(replies.first.locator('.chat-body')).to_have_text('Local', timeout=9000)
+                    page.evaluate("window.firstReply = document.querySelector('.chat-reply')")
+                finally:
+                    server.release_reply.set()
             expect(page.locator('#terminal-stack')).to_contain_text(f'Local answer {number}', timeout=12000)
+            expect(replies.last).to_contain_text(f'Local answer {number}', timeout=12000)
+            expect(replies).to_have_count(number)
+            assert page.evaluate("firstReply === document.querySelector('.chat-reply')")
             body = server.prompts[-1]
             assert body['model'] == 'qwen:7b'
             system = body['messages'][0]['content']
@@ -103,13 +117,44 @@ def main():
         assert row['title'] == 'Review 1' and row['running']
         page.evaluate("closeTerminal(terms[0].id)")
         page.evaluate("row => openTerminal(row.cwd, 'pi', null, row.id).then(() => true)", row)
-        page.evaluate("sendPromptToAgent('Continue').then(() => true)")
+        draft = page.locator('.term-host.on .terminal-draft')
+        expect(replies).to_have_count(2)
+        draft.fill('Continue')
+        draft.press('Enter')
+        expect(draft).to_have_value('')
         expect(page.locator('#terminal-stack')).to_contain_text('Local answer 3', timeout=12000)
+        expect(replies.last).to_contain_text('Local answer 3', timeout=12000)
+        expect(replies).to_have_count(3)
         assert 'Local answer 1' in json.dumps(server.prompts[-1]['messages'])
+        # Pi handles these locally. Chat shows the report and the interactive
+        # chooser without switching views or creating a new model request.
+        rows = page.locator('.term-host.on .xterm-rows')
+        panel = page.locator('.term-host.on .agent-command-panel')
+        draft.fill('/ses')
+        page.locator('.term-host.on .agent-commands').get_by_text('/session', exact=True).click()
+        expect(draft).to_have_value('/session ')
+        draft.press('Enter')
+        expect(panel).to_contain_text('Tokens')
+        expect(rows).to_be_hidden()
+        panel.get_by_role('button', name='Close command').click()
+        draft.fill('/model')
+        draft.press('Enter')
+        expect(panel).to_contain_text('Enter to select')
+        expect(panel.locator('.command-choice[aria-pressed=true]')).to_contain_text('qwen:7b')
+        expect(rows).to_be_hidden()
+        draft.press_sequentially('qwe')
+        expect(panel).to_contain_text('> qwe')
+        draft.press('Enter')
+        expect(panel).to_be_hidden()
+        expect(draft).to_have_value('')
+        expect(draft).to_be_focused()
+        expect(rows).to_be_hidden()
+        expect(page.locator('.term-host.on .chat-user')).to_have_count(3)
+        assert len(server.prompts) == 3
         page.evaluate("closeTerminal(terms[0].id)")
         browser.close()
         server.shutdown()
-    print('PASS: Pi discovery, first submission, focused cell, live skills and session resume')
+    print('PASS: Pi discovery, first submission, focused cell, live skills, resume and the terminal message box')
 
 
 if __name__ == '__main__':

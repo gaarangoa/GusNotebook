@@ -23,6 +23,39 @@ find, preview, rename, resume, or delete saved Claude, Codex and Pi conversation
 The list opens on the current **Files** folder and includes all its subfolders.
 Choose **All sessions** to browse the whole machine. [Folder session history](docs/agent-sessions.md).
 
+## Typing to an agent
+
+Agent sessions open in Chat, including after a browser reload. Type in the
+box at the bottom, press **Enter** to send or **Shift+Enter** for a new line.
+With no tabs open, the first message starts the selected agent in the folder
+shown in **Files**.
+
+Type `/` at the start of a message to browse commands for the active agent.
+Click a picker such as `/model` or use the arrow keys and **Enter** to open
+its live options above the message box. Tap an option or use the arrows to
+highlight it, then press **Enter** to confirm. **Esc** goes back. The agent
+may ask for another choice, such as a reasoning level, in the same panel.
+
+**Tab** fills the command without running it, so you can supply arguments.
+You can also type unlisted commands in full. Claude lists the notebook skills
+available when that terminal started. If a particular command uses an
+unrecognized layout, the terminal icon opens the same session.
+
+Replies update in place. Pi streams text directly. Claude and Codex show a
+live preview when their output is recognizable, then use the conversation
+as the agent saves it. Scroll up to read earlier messages without losing
+your place. The down arrow jumps to the newest reply.
+
+Use `/resume` to choose a conversation for this agent and folder. If another
+GusNotebook workspace has it open, **Close and resume here** asks you to
+confirm before stopping that terminal. If another app owns a Codex conversation,
+close it there and choose **Retry**, or choose **Fork** to work on a copy.
+
+For raw output, click the terminal icon beside the message box. **Back to chat**
+restores the same draft and session. If Claude asks about folder trust, click
+**Review setup**, make your choice, and send your draft once setup is complete.
+The separate **Terminal** button still opens a plain shell.
+
 ## Comment on a selection
 
 Select text in Markdown, an HTML preview, a notebook cell or its output.

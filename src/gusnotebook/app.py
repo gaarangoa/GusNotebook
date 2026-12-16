@@ -1595,12 +1595,21 @@ def api_set_prompt():
     running = terms.get(terminal)
     if running and running.workspace and running.workspace != session.id:
         return jsonify(error="Terminal belongs to another session"), 400
+    # SessionStart is a readiness signal only. Keep it out of prompt history.
+    if (running and running.kind == "claude" and not getattr(running, "agent_ready", False)
+            and (body.get("ready") is True or body.get("prompt"))):
+        running.agent_ready = True
+        bus.publish("agent_ready", session=session.id, terminal=terminal)
+    if body.get("ready") is True:
+        return jsonify(status="ok")
     # Match a selection to the turn that actually accepted it. A terminal may
     # still be finishing an earlier reply when the user submits a comment.
     turn = body.get("turn_id")
     turn = turn if isinstance(turn, str) else None
     if body.get("finished") is True:
         if running and running.kind in terminals.AGENT_KINDS:
+            if getattr(running, "chat", None):
+                running.chat.finish(turn, body.get("answer"))
             bus.publish("agent_finished", session=session.id, terminal=terminal, turn=turn)
         return jsonify(status="ok")
     comment = re.search(r"\nGusNotebook selection · ([0-9a-f]{16}) · ", body.get("prompt", ""))
@@ -1628,6 +1637,9 @@ def api_set_prompt():
         context.update(provider=running.kind, conversation=native_id)
     folder = running.cwd if running else session.root
     set_prompt_text(body.get("prompt"), session.id, context)
+    if getattr(running, "chat", None) and body.get("prompt"):
+        running.chat.start(getattr(running, "agent_session", None), turn, body["prompt"])
+        bus.publish("agent_chat", session=session.id, terminal=terminal)
     if running and getattr(running, "project", None):
         if body.get("prompt"):
             runtime().projects.record_agent_event(running.project, "user_message", body["prompt"], folder=folder, **context)
@@ -2283,6 +2295,30 @@ def api_new_terminal():
         return new_terminal(body)
 
 
+@routes.route("/api/terminals/<sid>/chat", methods=["GET", "POST"])
+def api_terminal_chat(sid):
+    """Read just the owning workspace's conversation, or receive a Pi text update."""
+    workspace = request.headers.get("X-Session-Id")
+    term = terms.get(sid)
+    if not term or not workspace or term.workspace != workspace or not term.chat or not store.get(workspace):
+        return jsonify(error="No such agent in this workspace"), 404
+    if request.method == "POST":
+        if term.kind != "pi" or request.headers.get("X-Terminal-Id") != sid:
+            return jsonify(error="Wrong agent terminal"), 403
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or not isinstance(body.get("text"), str) or not body.get("turn_id"):
+            return jsonify(error="Missing reply text or turn"), 400
+        if term.chat.update(body["turn_id"], body["text"][:12000]):
+            # The shared event stream carries a wake-up, never the message.
+            bus.publish("agent_chat", session=workspace, terminal=sid)
+        return jsonify(status="ok")
+    try:
+        data = term.chat.read(runtime().agent_sessions, term.kind, request.args.get("since"))
+    except (OSError, ValueError):
+        return jsonify(error="Could not read the agent conversation."), 503
+    return jsonify(data), 200, {"Cache-Control": "no-store"}
+
+
 def new_terminal(body):
     # This session's own instructions and restrictions, on top of the app-wide
     # ones. All agents receive the instructions at launch. Claude also receives
@@ -2363,6 +2399,8 @@ def new_terminal(body):
         return jsonify({"error": str(e)}), 400
     store.add_terminal(s.id, cur.id if cur else None)
     s.agent_session = resume or None
+    if resume and s.chat:
+        s.chat.bind(resume, saved['_path'])
     if previous:
         bus.publish("sessions_changed", session=cur.id)
     if resume:

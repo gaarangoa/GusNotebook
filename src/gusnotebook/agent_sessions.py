@@ -70,7 +70,7 @@ def message(record, provider):
             return None
         item = record.get('message')
     else:
-        if record.get('type') not in {'user', 'assistant'} or record.get('isSidechain'):
+        if record.get('type') not in {'user', 'assistant'} or record.get('isSidechain') or record.get('isMeta'):
             return None
         item = record.get('message') or {}
     if not isinstance(item, dict) or item.get('role') not in {'user', 'assistant'}:
@@ -84,7 +84,7 @@ def message(record, provider):
         return None
     if item['role'] == 'user' and content.lstrip().startswith((
             '# AGENTS.md', '<environment_context>', '<permissions instructions>',
-            '<system-reminder>', '<local-command', '<command-name>')):
+            '<system-reminder>', '<local-command', '<command-name>', '<turn_aborted>')):
         return None
     return {'role': item['role'], 'text': content[:12000], 'at': record.get('timestamp'),
             'truncated': len(content) > 12000}
@@ -364,6 +364,30 @@ class AgentSessions:
             raise ValueError('Saved session was not found in this folder. Refresh the list.')
         return row
 
+    def live_path(self, provider, session_id, cached=None):
+        """Resolve just this terminal's native log, never a client-supplied path."""
+        if not valid_id(session_id):
+            return None
+        adapter = next((p for p in self.providers if p.name == provider), None)
+        if not adapter:
+            return None
+        pattern = {'codex': 'sessions/*/*/*/*', 'claude': 'projects/*/',
+                   'pi': 'sessions/*/*_'}[provider] + session_id + '.jsonl'
+        for path in ([Path(cached)] if cached else adapter.root.glob(pattern)):
+            try:
+                if path.is_symlink() or path.parent.is_symlink():
+                    continue
+                path = adapter.checked_path({'_path': path, 'id': session_id})
+                if cached:
+                    return path
+                stat = path.stat()
+                row = file_metadata(provider, str(path), stat.st_mtime, stat.st_size)
+                if row and row['id'] == session_id:
+                    return path
+            except (OSError, ValueError, TypeError):
+                continue
+        return None
+
     def preview(self, row):
         path = Path(row['_path'])
         messages = deque(maxlen=100)
@@ -408,3 +432,93 @@ class AgentSessions:
 
 def public(row):
     return {key: value for key, value in row.items() if not key.startswith('_')}
+
+
+class LiveChat:
+    """Bounded, public turns for one PTY. Native history replaces provisional text."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.session_id = self.path = self.turn = None
+        self.working = False
+        self.partial = ''
+        self.recent = deque(maxlen=16)
+        self.version = 0
+        self.sequence = 0
+        self.stream_revision = 0
+
+    def bind(self, session_id, path=None):
+        if self.session_id != session_id:
+            self.session_id, self.path = session_id, path
+            self.recent.clear()
+            self.working = False
+            self.partial = ''
+            self.version += 1
+
+    def append(self, role, text):
+        self.recent.append(dict(role=role, text=text[:12000], truncated=len(text) > 12000))
+
+    def start(self, session_id, turn, prompt):
+        with self.lock:
+            self.bind(session_id)
+            self.turn, self.working, self.partial = turn, True, ''
+            self.append('user', prompt)
+            self.version += 1
+            self.sequence += 1
+
+    def update(self, turn, text):
+        with self.lock:
+            if not self.working or turn != self.turn or text == self.partial:
+                return False
+            self.partial = text
+            self.stream_revision += 1
+            return True
+
+    def finish(self, turn, answer):
+        with self.lock:
+            if not self.working or self.turn != turn:
+                return
+            if isinstance(answer, str) and answer.strip():
+                self.append('assistant', answer)
+            self.working, self.partial = False, ''
+            self.version += 1
+
+    def read(self, manager, provider, since=None):
+        # Snapshot state before disk I/O so a large log cannot block a prompt.
+        with self.lock:
+            sid, cached, revision = self.session_id, self.path, self.version
+            recent, partial = list(self.recent), self.partial
+            stream_revision = self.stream_revision
+            state = dict(session_id=sid, working=self.working, sequence=self.sequence)
+        path = manager.live_path(provider, sid, cached)
+        stat = path.stat() if path else None
+        base = f'{revision}:{stat.st_mtime_ns}:{stat.st_size}' if stat else str(revision)
+        version = f'{base}/{stream_revision}'
+        if version == since:
+            return {'unchanged': True}
+        # A token burst shouldn't reread or resend the rest of the transcript.
+        if partial and since and since.partition('/')[0] == base:
+            return dict(version=version, partial=partial)
+        if path != cached:
+            with self.lock:
+                if sid == self.session_id:
+                    self.path = path
+        data = manager.preview({'provider': provider, '_path': path}) if path else dict(messages=[], truncated=False)
+        messages = data['messages']
+        if not messages:
+            messages.extend(recent)
+        elif recent:
+            # Hooks can precede the log write. Fill only the missing tail of
+            # the current turn, retaining native intermediate assistant blocks.
+            prompt = next(m for m in reversed(recent) if m['role'] == 'user')
+            logged = next((m for m in reversed(messages) if m['role'] == 'user'), None)
+            if not logged or logged['text'].strip() != prompt['text'].strip():
+                messages.append(prompt)
+            answer = recent[-1]
+            if answer['role'] == 'assistant' and (messages[-1]['role'] != 'assistant' or
+                                                  messages[-1]['text'].strip() != answer['text'].strip()):
+                messages.append(answer)
+        if partial and (not messages or messages[-1]['role'] != 'assistant' or
+                        messages[-1]['text'].strip() != partial.strip()):
+            messages.append(dict(role='assistant', text=partial, streaming=True))
+        return dict(**data, **state, version=version)

@@ -162,6 +162,9 @@ class SkillPromptTests(unittest.TestCase):
             manual = Path(args[1]) / "skills/my-deck/SKILL.md"
             self.assertIn(str(asset), manual.read_text())
         self.assertTrue(self.client.delete("/api/skills/my-deck").json["deleted"])
+        self.assertIn("notebook-skills:my-deck", skills.plugin_commands(args))
+        skills.release_plugin(args[1])
+        self.assertEqual(skills.plugin_commands(args), {})
         self.assertFalse(asset.exists())
         self.assertTrue(original.exists())
         self.assertEqual(self.prompt(), "")
