@@ -1,6 +1,9 @@
-/* Project links sit in the normal document pane; no separate workspace. */
-#project-links{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:4px 10px;border-bottom:1px solid var(--border);background:var(--surface);font-size:var(--ui-size)}
-#project-links[hidden]{display:none}#project-links strong{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#project-links .files-btn{min-height:22px;padding:2px 6px}
-#project-job{color:var(--muted);margin-left:auto}#project-job.failed{color:var(--red)}
+/* Only surface active setup and errors. Project files use the normal tabs. */
+#project-setup {
+  display: flex; align-items: center; gap: 8px; padding: 4px 10px;
+  background: var(--surface); border-bottom: 1px solid var(--border);
+  font-size: var(--ui-size); color: var(--muted);
+}
+#project-job.failed { color: var(--red); }
+#project-cancel { min-height: 22px; padding: 2px 6px; }
 #project-create p{color:var(--muted);line-height:1.6;margin-bottom:12px}#project-create-error{color:var(--red)!important}

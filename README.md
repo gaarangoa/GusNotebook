@@ -231,12 +231,12 @@ environments and results are ignored. Projects use `code/`, `data/`, and `result
 Project paths, approved inputs, environment information, provenance rules and Git
 exclusions apply automatically in registered project folders and subfolders.
 Outside them, agents keep the normal notebook/HTML workflow. Approved data stays
-at its original path; registration creates no dataset copies. Use **Inputs** to
-manually list approved data files/directories in `data/access.yaml`; agents receive
-this policy and app-managed registration checks it. Terminal and Python processes
+at its original path; registration creates no dataset copies. In **Files**, open `data/access.yaml` and list
+the files and directories you approve. Agents receive this policy and
+GusNotebook checks it when registering sources. Terminal and Python processes
 still retain their host permissions. Processed datasets
-live in `data/processed/`. The project's **Data** button opens `data/README.md`,
-linking recorded datasets to their inputs, transformations, producing code, and
+live in `data/processed/`. Open `data/README.md` in **Files** to see the links
+from recorded datasets to their inputs, transformations, producing code, and
 agent/user request history.
 [Analysis project setup and workflow](docs/analysis-projects.md).
 

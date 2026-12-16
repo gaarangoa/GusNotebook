@@ -513,7 +513,9 @@ function showActive() {
   } else if (kind === 'text' || kind === 'table') {
     const ed = document.getElementById('text-editor');
     ed.value = t.text || '';
-    document.getElementById('text-lang').textContent = t.language || 'text';
+    const language = document.getElementById('text-lang');
+    language.hidden = isMarkdownTab(t) || ['html', 'htm'].includes(t.language);
+    language.textContent = t.language || 'text';
     document.getElementById('text-status').textContent = kind === 'table' ? 'read-only preview' : t.externalConflict
       ? 'changed on disk · reload' : (t.dirty ? 'unsaved' : 'saved');
     if (isMarkupTab(t)) {

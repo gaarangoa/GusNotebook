@@ -154,15 +154,7 @@
       </div>
     </header>
 
-    <div id="project-links" hidden aria-label="Linked analysis project">
-      <strong id="project-label"></strong>
-      <button class="files-btn" id="project-report">Report</button>
-      <button class="files-btn" id="project-notebook">Notebook</button>
-      <button class="files-btn" id="project-data" title="Data descriptions, processing steps and producing code">Data</button>
-      <button class="files-btn" id="project-inputs" title="Edit the approved input files and directories in data/access.yaml">Inputs</button>
-      <span id="project-job" role="status"></span>
-      <button class="files-btn" id="project-cancel" hidden>Cancel setup</button>
-    </div>
+    <div id="project-setup" hidden></div>
 
     <!-- The + tab's menu. Fixed-position, so the tab strip's horizontal scroll
          can't clip it; coordinates come from the + tab's rect in openNewMenu(). -->
@@ -203,11 +195,6 @@
         <span class="nl">Markdown</span>
         <span class="nh">prose; ⇧⏎ renders it</span>
       </div>
-      <div class="new-item" role="menuitem" tabindex="-1" onclick="typeFromMenu('raw')">
-        <span class="ni" data-icon="text"></span>
-        <span class="nl">Raw</span>
-        <span class="nh">text, never run</span>
-      </div>
     </div>
 
     <div class="toolbar" id="toolbar" role="toolbar" aria-label="Notebook actions">
@@ -224,19 +211,15 @@
         <button class="tb" onmousedown="event.preventDefault()" onclick="gspyEditValues()">Live values</button>
         <button class="tb" onclick="gspyRunThrough()">Run all</button>
       </span>
-      <button class="tb" id="run-selected" onclick="runSelected()" title="Run selected cell (Ctrl/⌘ Enter)"><span data-icon="play"></span>Run</button>
-      <button class="tb" onclick="addCell('code')"><span data-icon="plus"></span>Code</button>
-      <button class="tb" onclick="addCell('markdown')"><span data-icon="plus"></span>Markdown</button>
-      <button class="tb" onclick="addCell('raw')"><span data-icon="plus"></span>Raw</button>
+      <button class="tb" id="run-selected" onclick="runSelected()" title="Run selected cell (Ctrl/⌘ Enter)">Run</button>
+      <button class="tb" onclick="addCell('code')" title="Add code cell" aria-label="Add code cell"><span data-icon="plus"></span>Code</button>
+      <button class="tb" onclick="addCell('markdown')" title="Add Markdown cell" aria-label="Add Markdown cell"><span data-icon="plus"></span>Markdown</button>
       <div class="tb-sep"></div>
-      <!-- acts on the cell the caret is in, so cells themselves stay button-free -->
-      <button class="tb" onclick="deleteSelected()" title="Delete current cell"><span data-icon="trash"></span>Delete</button>
+      <button class="tb" onclick="deleteSelected()">Delete current cell</button>
       <div class="tb-sep"></div>
-      <button class="tb" id="kernel-stop" onclick="interruptKernel()"
-              title="Interrupt the running cell"><span data-icon="stop"></span>Stop</button>
-      <button class="tb" onclick="restartKernel()"><span data-icon="refresh"></span>Restart</button>
-      <button class="tb" id="nb-reload" onclick="reloadNotebookFromDisk()"
-              title="Reload notebook from disk" aria-label="Reload notebook from disk"><span data-icon="refresh"></span>Reload</button>
+      <button class="tb" id="kernel-stop" onclick="interruptKernel()" title="Interrupt the running cell">Stop</button>
+      <button class="tb" onclick="restartKernel()">Restart kernel</button>
+      <button class="tb" id="nb-reload" onclick="reloadNotebookFromDisk()">Reload notebook from disk</button>
 
       <!-- The kernel badge IS the environment picker: status now, click to switch. -->
       <div class="venv-pick">
@@ -264,8 +247,8 @@
           <button class="files-btn" id="html-zoom-out" onclick="stepMarkupZoom(-1)" title="Zoom out" aria-label="Zoom out">−</button>
           <button class="files-btn" id="html-zoom-reset" onclick="resetMarkupZoom()" title="Reset zoom to 100%" aria-label="Reset zoom to 100%">100%</button>
           <button class="files-btn" id="html-zoom-in" onclick="stepMarkupZoom(1)" title="Zoom in" aria-label="Zoom in">+</button>
-          <button class="files-btn" onclick="fitMarkupWidth()" title="Fit document width" aria-label="Fit width">Fit width</button>
-          <button class="files-btn" onclick="fitMarkupPage()" title="Fit and recenter the whole document" aria-label="Fit page">Fit page</button>
+          <button class="files-btn" onclick="fitMarkupWidth()" title="Fit width" aria-label="Fit width">Fit width</button>
+          <button class="files-btn" onclick="fitMarkupPage()" title="Fit page" aria-label="Fit page">Fit page</button>
           <button class="files-btn" id="html-pan-toggle" onclick="toggleMarkupPan()" aria-pressed="false" aria-label="Pan"
                   title="Drag to move around the document; turn off to edit">Pan</button>
         </div>
@@ -286,7 +269,7 @@
         <span id="text-status"></span>
         <button class="files-btn" id="text-reload" onclick="reloadTextFromDisk()"
                 title="Reload this file from disk">Reload</button>
-        <button class="files-btn" id="text-save" onclick="saveText()">Save<span class="save-shortcut"> (⌘S)</span></button>
+        <button class="files-btn" id="text-save" onclick="saveText()">Save</button>
       </div>
       <p id="json-notice" class="json-notice" role="status" hidden></p>
       <div class="text-workspace">

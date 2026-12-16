@@ -411,7 +411,6 @@ def main():
         pg.wait_for_function("activeTab().externalConflict", timeout=15000)
         check("a disk save does not overwrite an unsaved visual edit",
               pg.locator("#text-status").inner_text(), "changed on disk · reload")
-        pg.locator('#document-tools-toggle').click()
         pg.locator("#text-save").click()
         pg.locator("#ask-back.on").wait_for(timeout=15000)
         check("saving a stale dirty buffer asks before discarding",
@@ -936,13 +935,12 @@ def main():
             check("prompt persisted in the .ipynb",
                   any(m and "HELLO" in m for m in metas), True)
 
-        print("\n-- toolbar offers every cell type")
-        labels = [t.strip() for t in pg.locator("#toolbar button.tb").all_inner_texts()]
-        print("     toolbar:", labels)
-        check("plain cell types are present",
-              all(label in labels for label in ("Code", "Markdown", "Raw")), True)
-        check("kernel controls still there",
-              "Stop" in labels and "Restart" in labels, True)
+        print("\n-- notebook toolbar uses icon actions")
+        labels = pg.locator("#toolbar > button.tb").evaluate_all(
+            "els => els.map(el => el.getAttribute('aria-label'))")
+        check("only Code and Markdown are offered for insertion",
+              [label for label in labels if label.startswith("Add")], ["Add code cell", "Add Markdown cell"])
+        check("kernel controls still there", "Stop" in labels and "Restart kernel" in labels, True)
         check("bottom add-row removed", pg.locator(".add-row button").count(), 0)
 
         print("\n-- the + tab is where you create things")

@@ -225,7 +225,7 @@ window.AgentHistory = (() => {
         const title = document.createElement('strong');
         title.textContent = row.title;
         const meta = document.createElement('span');
-        meta.textContent = `${providerName(row)} · ${date(row.updated)}${row.project ? ' · Project context' : ''}${row.running ? ' · Running' : ''}`;
+        meta.textContent = `${providerName(row)} · ${date(row.updated)}${row.running ? ' · Running' : ''}`;
         view.append(title, meta);
         configure(view, !row.available, row.available
           ? `Open this session in ${row.cwd}`

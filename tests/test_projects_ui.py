@@ -27,7 +27,7 @@ def main():
     cli = str(Path(sys.executable).parent / "gusnb")
     with sync_playwright() as playwright:
         browser = launch_browser(playwright)
-        page = browser.new_page(viewport={"width": 1600, "height": 1000})
+        page = browser.new_page(viewport={"width": 1600, "height": 1000}, has_touch=True)
         authenticate_browser(page.context, url)
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
@@ -43,12 +43,25 @@ def main():
         page.evaluate("cmd => findTerm(activeTerm).ws.send(cmd + '\\r')", command + ' > ' + shlex.quote(str(work / 'created.json')))
         page.wait_for_function("active?.endsWith('/Browser Study-01/results/reports/deck.html')", timeout=15000)
         expect(page.locator('#html-preview-frame')).to_be_visible()
-        tools = page.get_by_role('button', name='Document tools', exact=True)
-        header = page.locator('.app-header').bounding_box()
-        assert page.locator('#html-preview').bounding_box()['y'] == header['y'] + header['height']
-        expect(page.locator('#project-links')).not_to_be_visible()
-        tools.hover()
-        expect(page.locator('#document-tools-panel #project-links')).to_be_visible()
+        def check_toolbar(selector):
+            expect(page.locator('#project-links, #document-tools-toggle, #document-tools-panel')).to_have_count(0)
+            expect(page.locator('#project-setup')).to_be_hidden()
+            header = page.locator('.app-header').bounding_box()
+            bar = page.locator(selector).bounding_box()
+            assert bar['y'] == header['y'] + header['height']
+
+        def open_project_file(path):
+            if not page.locator('#file-list').is_visible():
+                page.locator('#sidebar-files').click()
+            page.evaluate('folder => browse(folder)', str(path.parent))
+            page.locator(f'#file-list .file-row[data-path="{path}"]').click()
+
+        report_tab = page.locator('#tabs .tab[data-path$="/Browser Study-01/results/reports/deck.html"]')
+        check_toolbar('#textpane .thead')
+        language = page.locator('#text-lang')
+        expect(language).to_be_hidden()
+        for selector in ('#html-view-controls', '#html-insert-card', '#text-save', '#text-reload'):
+            expect(page.locator('#textpane .thead ' + selector)).to_be_visible()
         document = page.locator('.left').bounding_box()
         assert page.locator('#agent-pane').bounding_box()['x'] >= document['x'] + document['width']
         assert page.evaluate('activeTerm') == terminal_id
@@ -76,16 +89,19 @@ def main():
         pid = project['id']
         assert command('inputs')['status'] == 'empty'
         # The user edits the policy; source registration is not an access grant.
-        page.locator('#project-inputs').click()
-        expect(page.locator('#text-editor')).to_be_visible()
-        expect(page.locator('#text-editor')).to_have_value(re.compile('version: 1'))
         policy = Path(project['path'])/'data/access.yaml'
+        open_project_file(policy)
+        expect(page.locator('#text-editor')).to_be_visible()
+        check_toolbar('#textpane .thead')
+        expect(language).to_be_visible()
+        expect(page.locator('#text-save')).to_have_accessible_name('Save')
+        expect(page.locator('#text-editor')).to_have_value(re.compile('version: 1'))
         page.locator('#text-editor').fill('version: 1\nfiles:\n  - ' + json.dumps(str(source)) + '\ndirectories: []\n')
         page.evaluate('saveText()')
         assert str(source) in policy.read_text()
         assert command('inputs')['files'] == [str(source)]
         assert command('inputs', str(source))['entries'][0]['size'] == source.stat().st_size
-        page.locator('#project-report').click()
+        report_tab.click()
         registered = command('source', str(source))
         assert registered['sources'][0]['path'] == str(source)
         assert registered['sources'][0]['storage'] == 'reference'
@@ -125,19 +141,26 @@ def main():
             'parameters':{'minimum_x':3}, 'producer':{'path':str(notebook_path), 'cell_id':data_cell}})
         assert recorded['processed_data'][0]['producer']['execution_observed']
         assert len(command('data')['processed_data']) == 1
-        tools.click()
-        page.locator('#project-data').click()
+        open_project_file(root/'data/README.md')
         expect(page.locator('#markdown-preview')).to_be_visible()
+        check_toolbar('#textpane .thead')
+        expect(language).to_be_hidden()
+        page.locator('#markdown-source-button').click()
+        expect(page.locator('#text-editor')).to_be_visible()
+        expect(language).to_be_hidden()
+        page.locator('#markdown-preview-button').click()
         expect(page.locator('#markdown-preview')).to_contain_text('Measurements with x at least three')
         expect(page.locator('#markdown-preview')).to_contain_text('Exclude x below three')
         page.locator('#markdown-preview').get_by_role('link', name='code/notebooks/analysis.ipynb', exact=True).click()
         page.wait_for_function('path => active === path', arg=str(notebook_path))
+        check_toolbar('#toolbar')
+        expect(page.locator('#nb-reload')).to_be_visible()
         page.locator('#cell-' + data_cell).get_by_role('button', name='Open cell history', exact=True).last.click()
         event = page.locator('.cell-history-event[data-event-kind="dataset"]')
         expect(event).to_contain_text('Exclude x below three')
         expect(event.get_by_role('button', name=str(processed), exact=True)).to_be_visible()
         page.evaluate('closeCellHistory()')
-        page.locator('#project-report').click()
+        report_tab.click()
         output = root / 'results/outputs/figure.html'
         exported = subprocess.run(nb_cli + ['export-output', cell_id, '--file', str(output)],
                                   env=env, cwd=work, capture_output=True, text=True, timeout=30)
@@ -194,7 +217,7 @@ def main():
         assert not any(name.startswith(('data/', 'results/', 'environment/', 'audit/')) for name in listing), listing
         committed = subprocess.check_output(['git', '-C', str(root), 'show', 'HEAD:code/notebooks/analysis.ipynb'], text=True)
         assert 'd3.select' in committed and 'gusnotebook_history' in committed
-        page.locator('#project-report').click()
+        report_tab.click()
         expect(plot.locator('svg .bar')).to_have_count(3)
         # Tab selection is persisted with the normal workspace's 100 ms debounce.
         page.wait_for_function('activeTimers.size === 0')
@@ -203,8 +226,7 @@ def main():
         # Reattach the same terminal and restore the ordinary tabs on reload.
         page.reload(wait_until='domcontentloaded')
         page.wait_for_function("booted && active?.endsWith('/reports/deck.html')")
-        expect(tools).to_have_attribute('aria-expanded', 'false')
-        expect(page.locator('#project-label')).to_have_text('Browser Study-01')
+        check_toolbar('#textpane .thead')
         page.wait_for_function("id => terms.some(t => t.id === id)", arg=terminal_id)
         expect(plot.locator('svg .bar')).to_have_count(3)
         page.evaluate('AppAppearance.toggle()')
@@ -261,14 +283,12 @@ def main():
         assert f'data-gusnb-cell-id="{named_cell}"' in named_output.read_text()
         # Refresh through the ordinary project view, then select the new notebook.
         page.evaluate('id => ProjectWorkspace.openProject(id)', pid)
-        tools.click()
-        page.locator('#project-notebook').click()
-        expect(page.get_by_role('menuitem', name='analysis', exact=True)).to_be_visible()
-        page.get_by_role('menuitem', name='cohort_characterization', exact=True).click()
+        open_project_file(named_notebook)
         page.wait_for_function('path => active === path', arg=str(named_notebook))
         expect(page.locator('#cell-' + named_cell).frame_locator('iframe[data-output-frame]')
                .locator('body')).to_contain_text('Cohort size: 4')
-        page.locator('#project-report').click()
+        check_toolbar('#toolbar')
+        report_tab.click()
 
         # New chats use the current directory, independent of the active tab.
         # Substitute real shell PTYs at the HTTP boundary: no model login/calls.
@@ -322,6 +342,7 @@ def main():
         outside = work / 'ordinary.ipynb'
         page.evaluate('path => openFile(path)', str(outside))
         page.wait_for_function('path => active === path', arg=str(outside))
+        check_toolbar('#toolbar')
         sent = page.evaluate('''async ids => {
           const projectAgent = findTerm(ids.project), ordinary = findTerm(ids.ordinary);
           projectAgent.kind = 'codex'; ordinary.kind = 'claude';
@@ -347,9 +368,20 @@ def main():
         page.locator('#project-name').fill('DNA Study-02')
         page.get_by_role('button', name='Create project', exact=True).click()
         expect(page.locator('#project-create-back')).not_to_be_visible()
-        expect(page.locator('#project-label')).to_have_text('DNA Study-02')
         expect(frame.get_by_role('heading', name='DNA Study-02', exact=True)).to_be_visible()
         assert (work / 'DNA Study-02/code/notebooks/analysis.ipynb').is_file()
+        check_toolbar('#textpane .thead')
+        page.set_viewport_size({'width': 320, 'height': 640})
+        for name in ('#html-zoom-reset', '#html-pan-toggle', '#text-save', '#text-reload'):
+            expect(page.locator(name)).to_be_in_viewport(ratio=1)
+        page.locator('#tabs .tab[data-path$="/DNA Study-02/code/notebooks/analysis.ipynb"] .tn').tap()
+        expect(page.locator('#run-selected')).to_be_in_viewport(ratio=1)
+        for label in ('Add code cell', 'Add Markdown cell'):
+            action = page.get_by_role('button', name=label, exact=True)
+            expect(action).to_be_in_viewport(ratio=1)
+            assert action.bounding_box()['y'] == page.locator('#run-selected').bounding_box()['y']
+        assert page.locator('#kernel-stop').bounding_box()['y'] == page.locator('#nb-reload').bounding_box()['y']
+        check_toolbar('#toolbar')
         assert not errors, errors
         browser.close()
     print('Normal workspace project workflow passed')

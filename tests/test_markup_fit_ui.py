@@ -22,10 +22,7 @@ def main():
         frame = page.frame_locator('#html-preview-frame')
         canvas = page.locator('#html-view-viewport')
 
-        tools = page.locator('#document-tools-toggle')
-
         def fit(name):
-            tools.click()
             page.get_by_role('button', name=name, exact=True).click()
             page.wait_for_function('activeTab().markupFitRequest === null')
 
@@ -67,7 +64,6 @@ h1{{margin:0}}button{{position:absolute;right:16px;bottom:16px}}
             assert report.read_text() == original and page.evaluate('!activeTab().dirty')
 
             # At 100%, retain the full measured viewport and pan over it.
-            tools.click()
             page.get_by_role('button', name='Reset zoom to 100%', exact=True).click()
             assert frame.locator('main').evaluate('el => el.getBoundingClientRect().left') >= 0
             page.get_by_role('button', name='Pan', exact=True).click()

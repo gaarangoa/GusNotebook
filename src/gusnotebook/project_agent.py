@@ -3,11 +3,9 @@
 from .project_layout import paths as layout_paths
 
 
-INSTRUCTIONS = r"""This terminal is working in an analysis project. These rules apply only while
-the current `gusnb project context` identifies that project. Outside a project,
-use the normal notebook/HTML workflow; earlier project rules no longer apply.
-Run `gusnb project context` at the start of each request for the project paths,
-approved sources and uv interpreter. Use the existing HTML editor and terminal chat.
+INSTRUCTIONS = r"""Apply these rules only to the project identified by the current request's
+`gusnb project context`. If the request has no project context, ignore previous
+project instructions. Use the current paths, approved sources and uv interpreter.
 Use the current context's report, notebooks and layout_paths; they take precedence
 over paths from earlier requests when this terminal changes project directories
 or the user selects a project with create/open. Resolve layout_paths relative to
@@ -23,7 +21,7 @@ with the returned next_offset for more entries. Do not search other folders,
 the home directory, sibling projects, environment variables, credentials or
 network sources for data. Do not follow symlinks out of approved paths.
 If the policy is empty/invalid or requested data is absent, stop data work and
-ask the user to edit data/access.yaml using the project's Inputs button.
+ask the user to open data/access.yaml in Files and edit it.
 NEVER create, edit, replace or expand this policy yourself, even to make an
 analysis work. Previously registered inputs and paths mentioned in chat are
 not permission to bypass it. Project code, notebooks, generated results and

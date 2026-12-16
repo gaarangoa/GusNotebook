@@ -381,8 +381,7 @@ fi
 {nb} prompt-context 2>/dev/null
 # Project rules follow this terminal's working directory, including subfolders.
 # The selected browser document never changes the terminal's project.
-{nb} project context 2>/dev/null || printf '%s\\n' \
-  'No analysis project context is available for this terminal. Use the normal notebook/HTML workflow; earlier project-specific rules do not apply outside that project.'
+{nb} project context 2>/dev/null || :
 cell=$({nb} here 2>/dev/null) || exit 0
 [ -n "$cell" ] || exit 0
 printf '%s\\n%s\\n' \

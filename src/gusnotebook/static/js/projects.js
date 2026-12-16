@@ -5,7 +5,13 @@ window.ProjectWorkspace = (() => {
   const post = (path, body = {}) => api(path, {method:'POST', body:JSON.stringify(body)});
   const endpoint = suffix => `/api/projects/${project.id}${suffix}`;
   const act = async fn => { try { return await fn(); } catch (error) { flash(errText(error)); } };
-  const notebookPath = id => project.notebooks[id] || project.notebook;
+  // Running servers may still serve the old project bar from the template cache.
+  const setup = $('setup') || $('links');
+  setup.id = 'project-setup';
+  setup.removeAttribute('aria-label');
+  setup.innerHTML = `
+    <span id="project-job" role="status"></span>
+    <button class="files-btn" id="project-cancel" hidden>Cancel setup</button>`;
   function closeCreate() { $('create-back').classList.remove('on'); }
   async function catalog() { projects = (await api('/api/projects')).projects; }
   async function open() {
@@ -22,9 +28,8 @@ window.ProjectWorkspace = (() => {
     try {
       await catalog();
       const data = await api('/api/projects/' + id);
-      if (terminal && findTerm(terminal)) {
-        const t = findTerm(terminal); t.project = id; t.label = data.name;
-      }
+      const term = terminal && findTerm(terminal);
+      if (term) term.project = id;
       closeCreate();
       // Existing tabs and editors are the entire workspace, including the normal
       // notebook kernel picker, HTML source, visual tools, zoom and pan.
@@ -38,10 +43,10 @@ window.ProjectWorkspace = (() => {
   }
   async function sync() {
     const owner = projects.filter(p => active?.startsWith(p.path + '/')).sort((a,b) => b.path.length - a.path.length)[0];
-    if (!owner) { project = null; $('links').hidden = true; clearTimeout(timer); return; }
-    if (project?.id === owner.id) { $('links').hidden = !project.report; return; }
-    $('links').hidden = true;
-    project = {...owner, analyses:{}, runs:[], events:[], sources:[], notebooks:{}};
+    if (project?.id === owner?.id) return;
+    clearTimeout(timer);
+    setup.hidden = true;
+    project = owner ? {...owner, runs:[]} : null;
     await refresh();
   }
   async function refresh() {
@@ -55,20 +60,21 @@ window.ProjectWorkspace = (() => {
       project = data; render();
     } finally { if (loading === id) loading = null; }
   }
-  async function openNotebook(id) { await openFile(notebookPath(id)); }
   async function openProducingNotebook(run) {
     await openFile(`${project.path}/results/runs/${run.id}/notebook.ipynb`);
   }
   function render() {
-    $('links').hidden = false; $('label').textContent = project.name;
-    $('job').textContent = project.job?.status === 'running' ? 'Preparing environment…'
-      : project.data_access?.status === 'invalid' ? 'Check input policy'
-      : project.data_access?.status === 'empty' ? 'No approved inputs' : 'Linked Jupyter notebook';
-    $('job').classList.toggle('failed', project.job?.status === 'failed');
-    $('job').title = project.job?.error || project.data_access?.error || project.path;
-    $('cancel').hidden = project.job?.status !== 'running';
+    const running = project.job?.status === 'running';
+    const failed = project.job?.status === 'failed';
+    const invalid = project.data_access?.status === 'invalid';
+    setup.hidden = !running && !failed && !invalid;
+    $('cancel').hidden = !running;
+    $('job').classList.toggle('failed', failed || invalid);
+    $('job').textContent = running ? 'Preparing environment…' : failed ? 'Environment setup failed'
+      : invalid ? 'Check data/access.yaml' : '';
+    $('job').title = project.job?.error || project.data_access?.error || '';
     clearTimeout(timer);
-    timer = setTimeout(() => act(refresh), project.job?.status === 'running' ? 1200 : 5000);
+    timer = setTimeout(() => act(refresh), running ? 1200 : 5000);
   }
   $('existing').onchange = () => {
     const existing = !!$('existing').value; $('create-fields').hidden = existing;
@@ -83,16 +89,6 @@ window.ProjectWorkspace = (() => {
       await openProject(data.id);
     } catch (error) { $('create-error').textContent = errText(error); }
     finally { $('create-submit').disabled = false; }
-  };
-  $('report').onclick = () => act(() => openFile(project.report));
-  $('data').onclick = () => act(() => openFile(project.data_readme));
-  $('inputs').onclick = () => act(() => openFile(project.data_access.path));
-  $('notebook').onclick = event => {
-    const ids = Object.keys(project.notebooks);
-    if (ids.length <= 1) return act(() => openNotebook(ids[0]));
-    event.stopPropagation();
-    const box = event.currentTarget.getBoundingClientRect();
-    showFileCtx(box.left,box.bottom,ids.map(id => ({label:id,action:() => act(() => openNotebook(id))})), 'Linked notebooks');
   };
   $('cancel').onclick = () => act(async () => { await post(endpoint('/cancel')); await refresh(); });
   window.addEventListener('message', event => {

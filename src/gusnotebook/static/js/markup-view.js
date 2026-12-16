@@ -3,88 +3,6 @@ const MARKUP_ZOOM_STEPS = [.01, .02, .05, .1, .25, .33, .5, .67, .75, .9, 1, 1.1
 let markupPanDrag = null;
 let markupFitSerial = 0;
 
-// Share the real project and file controls with the other editors. Only move
-// their toolbars, never the iframe (reparenting it would reload the document).
-const markupTools = (() => {
-  const root = document.createElement('div');
-  root.id = 'document-tools';
-  root.innerHTML = `
-    <button type="button" id="document-tools-toggle" aria-label="Document tools"
-            aria-expanded="false" aria-controls="document-tools-panel">${icon('grid')}</button>
-    <div id="document-tools-panel" role="group" aria-label="Document tools" hidden></div>`;
-  document.getElementById('html-preview').prepend(root);
-  const toggle = root.querySelector('button');
-  const panel = root.querySelector('#document-tools-panel');
-  const project = document.getElementById('project-links');
-  const toolbar = document.querySelector('#textpane .thead');
-  const projectHome = document.createComment('Project shortcuts');
-  project.before(projectHome);
-  const insert = document.getElementById('html-insert-card');
-  insert.textContent = 'Insert card';
-  document.getElementById('html-view-controls').after(insert);
-
-  let timer;
-  function show(open) {
-    clearTimeout(timer);
-    panel.hidden = !open;
-    toggle.setAttribute('aria-expanded', String(open));
-    if (!open && panel.contains(document.activeElement)) toggle.focus({preventScroll: true});
-  }
-  root.addEventListener('pointerenter', event => {
-    clearTimeout(timer);
-    if (event.pointerType === 'mouse' && panel.hidden) timer = setTimeout(() => show(true), 140);
-  });
-  root.addEventListener('pointerleave', event => {
-    clearTimeout(timer);
-    if (event.pointerType === 'mouse' && !root.matches(':has(:focus-visible)')) {
-      timer = setTimeout(() => show(false), 180);
-    }
-  });
-  toggle.addEventListener('click', () => {
-    toggle.focus({preventScroll: true});
-    show(panel.hidden);
-  });
-  panel.addEventListener('click', event => {
-    const button = event.target.closest('button');
-    if (button && !button.id.startsWith('html-zoom-')) show(false);
-  });
-  function dismissOutside(event) {
-    if (!panel.hidden && !root.contains(event.target)) show(false);
-  }
-  document.addEventListener('pointerdown', dismissOutside, true);
-  document.addEventListener('focusin', dismissOutside);
-  // A tap in the isolated preview moves focus into another window.
-  window.addEventListener('blur', () => show(false));
-  document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !panel.hidden) {
-      event.preventDefault();
-      event.stopPropagation();
-      show(false);
-    }
-  }, true);
-
-  const status = document.getElementById('text-status');
-  new MutationObserver(() => {
-    const state = status.textContent;
-    toggle.classList.toggle('attention', /failed|changed on disk|Preview only/.test(state));
-    toggle.classList.toggle('unsaved', state === 'unsaved' || state === 'saving…');
-    toggle.setAttribute('aria-description', state);
-  }).observe(status, {childList: true});
-
-  return {
-    toggle,
-    sync(markup) {
-      show(false);
-      if (markup === panel.contains(toolbar)) return;
-      if (markup) panel.append(project, toolbar);
-      else {
-        projectHome.after(project);
-        document.getElementById('textpane').prepend(toolbar);
-      }
-    },
-  };
-})();
-
 function rememberMarkupCanvas(t = activeTab()) {
   const viewport = document.getElementById('html-view-viewport');
   if (isMarkupTab(t) && viewport.dataset.path === t.path) {
@@ -97,21 +15,18 @@ function syncMarkupViewControls() {
   const markup = isMarkupTab(t);
   document.getElementById('html-view-controls').hidden = !markup;
   const preview = document.getElementById('html-preview');
-  const viewport = document.getElementById('html-view-viewport');
-  const switched = viewport.dataset.path !== (markup ? t.path : '');
-  if (switched) {
-    rememberMarkupCanvas(tabs.find(item => item.path === viewport.dataset.path));
-    markupTools.sync(markup);
-    viewport.dataset.path = markup ? t.path : '';
-  }
   // A fixed-size slide can be wider than the phone. Keep it fitted when
   // rotating the screen until the user deliberately changes the zoom.
   if (markup && t.markupFitMode === 'phone' && t.markupCanvasSize && preview.clientWidth) {
     t.markupZoom = Math.min(1, preview.clientWidth / t.markupCanvasSize.width);
   }
   const zoom = markup ? t.markupZoom || 1 : 1;
+  const viewport = document.getElementById('html-view-viewport');
   const stage = document.getElementById('html-view-stage');
   const frame = document.getElementById('html-preview-frame');
+  const switched = viewport.dataset.path !== (markup ? t.path : '');
+  if (switched) rememberMarkupCanvas(tabs.find(item => item.path === viewport.dataset.path));
+  viewport.dataset.path = markup ? t.path : '';
   // Keep the iframe's layout viewport independent of zoom. Resizing it by
   // 1/zoom makes vw/vh units, percentage widths, and responsive charts cancel
   // the visual scaling. Only the outer scrollable canvas changes with zoom.
@@ -283,7 +198,7 @@ markupPanSurface.addEventListener('keydown', event => {
   if (event.key === 'Escape') {
     event.preventDefault();
     toggleMarkupPan(false);
-    markupTools.toggle.focus({preventScroll: true});
+    document.getElementById('html-pan-toggle').focus();
     return;
   }
   const moves = {ArrowLeft: [-80, 0], ArrowRight: [80, 0], ArrowUp: [0, -80], ArrowDown: [0, 80]};

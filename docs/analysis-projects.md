@@ -18,9 +18,9 @@ For example:
 > /home/me/data/measurements.csv. Add a D3 boxplot on the left, with an explanation
 > on the right. Keep the data preparation and plotting code in the notebook.
 
-Select a figure, then choose **Source → Open notebook code** to open its generating cell. The project
-bar has **Report**, **Notebook**, **Data**, and **Inputs**. Keep using the ordinary HTML editor
-for layout, text, images, zoom and source edits. Explicit dummy-data requests
+Select a figure, then choose **Source → Open notebook code** to open its generating cell. Use the
+tabs to switch between open files and **Files** to open other project documents.
+The HTML editor provides layout, text, image, zoom and source controls. Explicit dummy-data requests
 use a recorded random seed and need no external data-file registration.
 
 New projects start with the [HTML slide-deck template](../src/gusnotebook/bundled_skills/html-slide-deck/assets/deck.html),
@@ -133,9 +133,8 @@ This skill applies only while the agent is in a linked project. Checking it
 leaves existing files in place.
 
 `gusnb project context` lists notebooks directly inside the project's notebook
-folder without reading their contents. The project's **Notebook** button offers
-these notebooks when more than one exists. `context.notebook` remains the default;
-always name the chosen target explicitly:
+folder without reading their contents. Open any of these notebooks in **Files**.
+`context.notebook` remains the default. Name the chosen target explicitly.
 
 ```bash
 gusnb open /path/to/project/code/notebooks/survival_analysis.ipynb
@@ -155,7 +154,7 @@ script runs can be registered as producers but do not receive observed cell hist
 
 ### Choose approved inputs
 
-Open **Inputs** and edit `data/access.yaml` yourself before asking the agent to
+In **Files**, edit `data/access.yaml` yourself before asking the agent to
 use real data. New and upgraded projects start with empty lists. Existing source
 registrations do not automatically approve inputs. For example:
 
@@ -271,7 +270,7 @@ original paths, or previously recorded processed-dataset paths. Record upstream
 datasets first. Empty inputs require an explicit `"synthetic": true` declaration
 for user-requested synthetic data.
 
-The **Data** button opens `data/README.md`. GusNotebook maintains its marked
+Open `data/README.md` in **Files**. GusNotebook maintains its marked
 catalog section and preserves your notes outside it. `data/lineage.json` holds
 the current records; `data/.gusnotebook/audit/events.jsonl` retains dataset
 revisions and project activity, including captured user prompts and agent notes.

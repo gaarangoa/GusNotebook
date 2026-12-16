@@ -355,6 +355,10 @@ body {
   background: var(--success-bg); color: var(--green); font-size: var(--ui-size);
 }
 .textpane.markup .html-live { display: inline-block; }
+.textpane.markup .thead { container-type: inline-size; }
+@container (max-width: 660px) {
+  .textpane.markup .html-live { display: none; }
+}
 .text-workspace {
   flex: 1 1 auto; min-height: 0; min-width: 0;
   display: flex;
@@ -378,85 +382,11 @@ body {
   position: relative; overflow: hidden;
   flex-direction: column; background: var(--panel);
 }
-/* The tools sit above the scrollable canvas and keep their size at any zoom. */
-#document-tools {
-  position: absolute; z-index: 2; top: 8px; left: 8px;
-  display: flex; flex-direction: column; align-items: flex-start; gap: 5px;
-  max-width: calc(100% - 16px); max-height: calc(100% - 16px);
-  pointer-events: none;
-}
-#document-tools-toggle, #document-tools-panel {
-  background: var(--panel); border: 1px solid var(--border); pointer-events: auto;
-}
-#document-tools-toggle {
-  display: grid; place-items: center; position: relative; flex: none;
-  width: 30px; height: 30px; padding: 0; border-radius: 8px;
-  color: var(--secondary); cursor: pointer; box-shadow: 0 2px 6px rgb(20 27 40 / 12%);
-}
-#document-tools-toggle .icon { width: 16px; height: 16px; }
-#document-tools-toggle:is(:hover, [aria-expanded="true"]),
-#document-tools:has(#html-pan-toggle[aria-pressed="true"]) #document-tools-toggle {
-  background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border);
-}
-#document-tools-toggle.unsaved::after, #document-tools-toggle.attention::after,
-#document-tools:has(#project-links:not([hidden]) #project-cancel:not([hidden])) #document-tools-toggle::after,
-#document-tools:has(#project-links:not([hidden]) #project-job.failed) #document-tools-toggle::after {
-  content: ''; position: absolute; top: -3px; right: -3px; width: 7px; height: 7px;
-  border-radius: 50%; background: var(--accent); border: 2px solid var(--panel);
-}
-#document-tools-toggle.attention::after,
-#document-tools:has(#project-links:not([hidden]) #project-job.failed) #document-tools-toggle::after { background: var(--red); }
-#document-tools-panel {
-  width: max(280px, 22em); max-width: 100%; overflow: auto; overscroll-behavior: contain; container-type: inline-size;
-  border-radius: 11px; box-shadow: var(--shadow); font-size: var(--ui-size);
-}
-#document-tools-panel .thead, #document-tools-panel #project-links { display: grid; padding: 10px; gap: 5px; }
-#document-tools-panel #project-links { grid-template-columns: repeat(4, auto); }
-#document-tools-panel #project-label {
-  grid-column: 1 / 3; max-width: 100%; min-width: 0; color: var(--text);
-}
-#document-tools-panel #project-links button { min-width: max-content; padding: 3px 4px; }
-#document-tools-panel #project-job { grid-area: 1 / 3 / 2 / -1; text-align: right; font-size: var(--small-size); }
-#document-tools-panel #project-cancel { grid-column: 1 / -1; }
-#document-tools-panel .thead {
-  grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: visible; border: 0;
-}
-#document-tools-panel .thead:has(#html-insert-card[hidden]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-#document-tools-panel .grow, #document-tools-panel .save-shortcut { display: none; }
-#document-tools-panel #text-lang { display: block; text-transform: uppercase; font-weight: 600; color: var(--text); }
-#document-tools-panel #text-status {
-  grid-column: 2 / -1; grid-row: 1; text-align: right; max-width: none; white-space: normal;
-}
-#document-tools-panel .html-view-controls {
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-column: 1 / -1;
-  gap: 5px; overflow: visible;
-}
-#document-tools-panel .files-btn {
-  min-width: 0; min-height: 29px; padding: 3px 5px; background: var(--panel);
-  border-color: var(--border); white-space: normal; overflow-wrap: anywhere;
-}
-#document-tools-panel .files-btn:hover { background: var(--hover); border-color: var(--border-strong); }
-#document-tools-panel #html-zoom-out, #document-tools-panel #html-zoom-in { font-size: 1.25em; }
-#document-tools-panel #text-save, #document-tools-panel #html-pan-toggle[aria-pressed="true"] {
-  color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft);
-}
-#document-tools-panel .html-live {
-  grid-column: 1 / -1; order: 1; background: none; padding: 2px 0 0;
-  color: var(--muted); font-size: var(--small-size); text-align: center; white-space: normal;
-}
-.phone-layout #document-tools-toggle { width: 38px; height: 38px; }
-.phone-layout #document-tools-panel .files-btn { min-height: 38px; }
-@container (max-width: 20em) {
-  #document-tools-panel #project-links, #document-tools-panel .thead { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  #document-tools-panel #project-label, #document-tools-panel #html-insert-card { grid-column: 1 / -1; }
-  #document-tools-panel #project-job { grid-area: 2 / 1 / 3 / -1; text-align: left; margin-left: 0; }
-  #document-tools-panel #project-links button { min-width: 0; }
-}
+.html-view-controls { display: inline-flex; align-items: center; gap: 2px; }
 .html-view-controls[hidden], .html-pan-surface[hidden] { display: none; }
 .html-view-viewport { position: absolute; inset: 0; display: flex; overflow: auto; overflow-anchor: none; background: var(--surface); }
 .html-view-stage { position: relative; flex: none; margin: auto; overflow: hidden; }
 #html-zoom-reset { min-width: 42px; font-variant-numeric: tabular-nums; }
-#html-pan-toggle[aria-pressed="true"] { color: var(--accent); background: var(--hover); }
 .html-pan-surface { position: absolute; inset: 0; cursor: grab; touch-action: none; user-select: none; }
 .html-pan-surface.dragging { cursor: grabbing; }
 .html-pan-surface:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -2010,9 +1940,20 @@ button:disabled { opacity: .55; cursor: default; }
 .toolbar { flex-wrap: wrap; height: auto; min-height: var(--workspace-tools-height); padding: 4px 10px; gap: 4px; overflow: visible; flex-shrink: 0; }
 .toolbar .tb-sep { margin: 0 2px; }
 .toolbar button { white-space: nowrap; }
+.toolbar > button.tb[onclick^="addCell("] { gap: 4px; }
 .toolbar button.tb, .toolbar .kernel-badge, .textpane .thead .files-btn { min-height: 28px; padding: 4px 7px; font-size: var(--ui-size); }
 .toolbar button.tb:not(.primary), .toolbar .kernel-badge, .textpane .thead .files-btn { border-color: transparent; background: transparent; }
 .toolbar button.tb:not(.primary):hover, .toolbar .kernel-badge:hover, .textpane .thead .files-btn:hover { background: var(--hover); border-color: var(--border); }
+/* The zoom percentage remains a readable, clickable reset control. */
+:is(.textpane .thead, .pdf-toolbar, .toolbar) .editor-action {
+  flex: none; width: 30px; height: 28px; min-height: 28px; padding: 0; border-radius: 8px;
+  background: transparent; border-color: transparent; color: var(--secondary);
+}
+.editor-action .icon { width: 17px; height: 17px; stroke-width: 1.8; }
+:is(.textpane .thead, .pdf-toolbar, .toolbar) .editor-action:not(:disabled):hover {
+  background: var(--hover); border-color: transparent; color: var(--text);
+}
+.textpane .thead #html-pan-toggle[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
 .venv-pick { margin-left: auto; max-width: 100%; }
 .kernel-badge { padding: 5px 9px; max-width: 100%; font-size: var(--small-size); }
 .kernel-badge .venv-name { max-width: 150px; }
@@ -2252,7 +2193,7 @@ button:disabled { opacity: .55; cursor: default; }
 
 /* Phone drawers keep the active screen and the keyboard controls in one view. */
 .terminal-input { display: none; }
-.phone-layout .hint { display: none; }
+.phone-layout .hint, .phone-layout .textpane.markup .html-live { display: none; }
 .phone-layout { --workspace-bar-height: 42px; --workspace-tools-height: 42px; }
 .phone-layout .header-tools .icon-button { width: 36px; height: 38px; }
 .phone-layout #toggle-terminal { top: 2px; right: 3px; }
@@ -2263,8 +2204,36 @@ button:disabled { opacity: .55; cursor: default; }
 .phone-layout .file-row { min-height: 40px; }
 .phone-layout .textpane .thead { flex-wrap: nowrap; overflow-x: auto; padding: 3px 6px; }
 .phone-layout .textpane .thead > * { flex-shrink: 0; white-space: nowrap; }
-.phone-layout .save-shortcut { display: none; }
+.phone-layout .textpane:is(.markup, .markdown) #text-lang { display: none; }
+.phone-layout .textpane.markup .html-view-controls { flex: 1 1 auto; min-width: 0; overflow-x: auto; }
+.phone-layout .html-view-controls button { flex-shrink: 0; }
+.phone-layout .textpane:is(.markup, .markdown) #text-status {
+  max-width: 30%; overflow: hidden; text-overflow: ellipsis;
+}
+.phone-layout .textpane.markup .thead .grow { display: none; }
+.phone-layout :is(.thead, .pdf-toolbar, .toolbar) .editor-action { width: 36px; height: 36px; }
 .phone-layout .textpane .thead .files-btn { min-height: 36px; }
+.phone-layout .textpane:is(.markup, .markdown) .thead {
+  flex-wrap: wrap; row-gap: 0; overflow: visible;
+}
+@media (max-width: 590px) {
+  .phone-layout .textpane:is(.markdown, .markup) .thead .files-btn { padding-inline: 5px; }
+  .phone-layout .textpane.markup .html-view-controls {
+    order: 1; flex: 1 0 100%; justify-content: space-between; flex-wrap: wrap; overflow: visible;
+  }
+  .phone-layout .textpane.markup .thead .grow { display: block; }
+}
+@media (max-width: 500px) {
+  /* Keep cell actions together, then kernel controls and the environment picker. */
+  .toolbar:not(.gspy-toolbar) { padding-inline: 5px; gap: 0 2px; }
+  .toolbar:not(.gspy-toolbar) > .tb-sep:has(+ #kernel-stop) { display: block; flex: 0 0 100%; margin: 0; height: 0; }
+  .toolbar:not(.gspy-toolbar) > .venv-pick { flex: 1 1 0; padding-left: 0; }
+  .toolbar > button.tb[onclick^="addCell("] { min-height: 36px; padding-inline: 4px; }
+}
+@media (max-width: 380px) {
+  .phone-layout .textpane.markdown #markdown-view { margin-right: auto; }
+  .phone-layout .textpane.markdown #text-status { margin-right: auto; padding-left: 6px; }
+}
 .phone-layout.terminal-drawer .right {
   top: var(--phone-top, 0px); bottom: auto; height: var(--phone-height, 100dvh);
   width: min(620px, calc(100vw - var(--rail-width)));

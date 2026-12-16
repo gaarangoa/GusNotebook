@@ -7,6 +7,7 @@ const ICON_PATHS = {
   folder: '<path d="M3 6h6l2 2h10v12H3z"/>', file: '<path d="M6 3h8l4 4v14H6zM14 3v5h4"/>',
   folderOpen: '<path d="M3 18V6a1.5 1.5 0 0 1 1.5-1.5H9l2.5 3H18A2 2 0 0 1 20 9.5"/><path fill="currentColor" d="M3 18.5 6.2 11a1.5 1.5 0 0 1 1.4-.9H21a.8.8 0 0 1 .7 1.1l-3 7a2 2 0 0 1-1.8 1.2H4.2a1.2 1.2 0 0 1-1.2-.9Z"/>',
   notebook: '<rect x="5" y="3" width="15" height="18" rx="2"/><path d="M9 3v18M3 7h4M3 12h4M3 17h4"/>',
+  reloadNotebook: '<path d="M19 8V5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3M8 3v18M2 7h4M2 12h4M2 17h4"/><path d="M13 15a4.75 4.75 0 1 1 .3 4.5M13 11.5V15h3.5"/>',
   code: '<path d="m8 6-6 6 6 6m8-12 6 6-6 6M14 4l-4 16"/>',
   text: '<path d="M4 5h16M4 10h16M4 15h10M4 20h12"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 6-6 4 4 3-3 5 5"/>',
@@ -17,7 +18,14 @@ const ICON_PATHS = {
   agent: '<path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z"/>',
   environment: '<path d="m12 3 9 5v8l-9 5-9-5V8zM3 8l9 5 9-5M12 13v8"/>',
   settings: '<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>',
-  grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  addCard: '<rect x="2.5" y="4.5" width="19" height="15" rx="2.5"/><path d="M8 12h8m-4-4v8"/>',
+  minus: '<path d="M5 12h14"/>',
+  fitWidth: '<path d="M2 5v14M22 5v14M6 12h12M9 9l-3 3 3 3m6-6 3 3-3 3"/>',
+  fitPage: '<path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/><rect x="8" y="7" width="8" height="10" rx="1"/>',
+  hand: '<path d="M7 13V5a1.75 1.75 0 0 1 3.5 0v5m0-5V3.75a1.75 1.75 0 0 1 3.5 0V10m0-5a1.75 1.75 0 0 1 3.5 0v6m0-3a1.75 1.75 0 0 1 3.5 0v6a8 8 0 0 1-8 8c-3.5 0-5.3-1.5-7-4l-3.5-5a1.8 1.8 0 0 1 2.8-2.2L7 13"/>',
+  save: '<path d="M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM7 3v6h9V3M7 21v-7h10v7"/>',
+  reload: '<path d="M21 11a9 9 0 1 0-2 7M21 5v6h-6"/>',
+  download: '<path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>',
   moon: '<path d="M20 14a8 8 0 0 1-10-10A8.5 8.5 0 1 0 20 14z"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/>',
   monitor: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v4M8 21h8"/>',
@@ -52,4 +60,41 @@ function hydrateIcons(root = document) {
     holder.removeAttribute('data-icon');
   }
 }
-document.addEventListener('DOMContentLoaded', () => hydrateIcons());
+// Preserve the native controls and keyboard handlers when replacing the
+// text labels, including on servers with an older copy of the page template.
+function initEditorIcons() {
+  // Older templates still include Raw as an insertion and conversion target.
+  document.querySelectorAll(`#toolbar [onclick="addCell('raw')"], #type-menu [onclick="typeFromMenu('raw')"]`)
+    .forEach(item => item.remove());
+  const actions = [
+    ['#run-selected', 'play', 'Run selected cell'],
+    ['#toolbar [onclick="deleteSelected()"]', 'trash', 'Delete current cell'],
+    ['#kernel-stop', 'stop', 'Stop', 'Stop running cell'],
+    ['#toolbar [onclick="restartKernel()"]', 'reload', 'Restart kernel'],
+    ['#html-insert-card', 'addCard'],
+    ['#html-zoom-out', 'minus'],
+    ['#html-zoom-in', 'plus'],
+    ['#html-view-controls [aria-label="Fit width"]', 'fitWidth'],
+    ['#html-view-controls [aria-label="Fit page"]', 'fitPage'],
+    ['#html-pan-toggle', 'hand', 'Pan', 'Pan · Drag to move, Esc to edit'],
+    ['#text-reload', 'reload', 'Reload'],
+    ['#text-save', 'save', 'Save', 'Save (⌘S / Ctrl+S)'],
+    ['#nb-reload', 'reloadNotebook'],
+    ['.pdf-toolbar button', 'reload'],
+    ['#pdf-open', 'external'],
+    ['#pdf-download', 'download'],
+  ];
+  for (const [selector, glyph, label, hint] of actions) {
+    const button = document.querySelector(selector);
+    if (!button) continue;
+    const name = label || button.getAttribute('aria-label') || button.textContent.trim();
+    button.setAttribute('aria-label', name);
+    button.title = hint || button.title || name;
+    button.classList.add('editor-action');
+    button.dataset.icon = glyph;
+  }
+}
+document.addEventListener('DOMContentLoaded', () => {
+  initEditorIcons();
+  hydrateIcons();
+});

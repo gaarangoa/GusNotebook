@@ -157,11 +157,17 @@ def main():
         check("namespaces isolated", "separate" in out, True)
 
         print("\n-- toolbar is down to the essentials")
-        labels = [t.strip() for t in pg.locator("#toolbar button.tb").all_inner_texts()]
-        # Cell actions, kernel controls, and the existing disk-reload action.
-        check("nothing but cell types and kernel controls", labels,
-              ["Run", "Code", "Markdown", "Raw",
-               "Delete", "Stop", "Restart", "Reload"])
+        actions = pg.locator("#toolbar > button.tb")
+        check("notebook actions use labeled icons", actions.evaluate_all(
+            "els => els.map(el => el.getAttribute('aria-label'))"),
+              ["Run selected cell", "Add code cell", "Add Markdown cell",
+               "Delete current cell", "Stop", "Restart kernel", "Reload notebook from disk"])
+        check("all actions have an icon and a tooltip", actions.evaluate_all(
+            "els => els.every(el => el.title && el.querySelector('svg.icon'))"), True)
+        check("only the two cell types have visible labels", actions.all_inner_texts(),
+              ["", "Code", "Markdown", "", "", "", ""])
+        check("only code and Markdown are in the cell type menu",
+              pg.locator("#type-menu .nl").all_text_contents(), ["Code", "Markdown"])
         check("kernel badge is the env button",
               pg.evaluate("document.getElementById('venv-btn').classList.contains('kernel-badge')"),
               True)
@@ -274,6 +280,22 @@ def main():
         pg.wait_for_function(f"tabs.length === {n - 1}", timeout=20000)
         check("tab removed", pg.evaluate("tabs.some(t => t.name === 'two.ipynb')"), False)
         check("an active tab remains", pg.evaluate("!!active"), True)
+
+        print("\n-- existing raw cells survive edits made with the compact toolbar")
+        legacy = FIX / "legacy.ipynb"
+        legacy.write_text(json.dumps({
+            "cells": [{"id": "keep", "cell_type": "raw", "metadata": {}, "source": "Keep this text"}],
+            "metadata": {}, "nbformat": 4, "nbformat_minor": 5}))
+        pg.evaluate("path => openFile(path)", str(legacy))
+        pg.wait_for_function("activeTab().name === 'legacy.ipynb' && cells[0]?.id === 'keep'")
+        for kind, label in (('code', 'Add code cell'), ('markdown', 'Add Markdown cell')):
+            pg.get_by_role("button", name=label, exact=True).click()
+            pg.wait_for_function("kind => cells.length === 2 && getCell(selected)?.cell_type === kind", arg=kind)
+            pg.get_by_role("button", name="Delete current cell", exact=True).click()
+            pg.wait_for_function("cells.length === 1 && cells[0].id === 'keep'")
+        preserved = json.loads(legacy.read_text())["cells"][0]
+        check("raw text retained on disk", (preserved["cell_type"], "".join(preserved["source"])),
+              ("raw", "Keep this text"))
 
         print("\n-- layout survived it all")
         cols = pg.evaluate("getComputedStyle(document.getElementById('app')).gridTemplateColumns")

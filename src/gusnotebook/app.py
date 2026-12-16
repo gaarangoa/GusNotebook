@@ -2390,7 +2390,7 @@ def new_terminal(body):
         if previous:
             remove_terminal(previous["id"])
         s = terms.create(cwd, command=command,
-                         label=body.get("label") or (saved['title'][:60] if resume else project["name"] if project_id else None),
+                         label=body.get("label") or (saved['title'][:60] if resume else None),
                          python=python,
                          workspace=cur.id if cur else None, project=project_id)
     except pi_agent.SetupRequired as e:

@@ -44,7 +44,7 @@ h1 {font-size:80px;margin:0}
         expect(frame.locator('h1')).to_have_text("Large report")
         expect(frame.locator('[data-gusnotebook-runtime="authoring"]')).to_be_attached()
         controls = page.get_by_role("group", name="Document view", exact=True)
-        tools = page.get_by_role("button", name="Document tools", exact=True)
+        tools = page.locator('#document-tools-toggle')
         zoom = page.locator("#html-zoom-reset")
         surface = page.locator("#html-pan-surface")
 
@@ -60,22 +60,13 @@ h1 {font-size:80px;margin:0}
             page.mouse.move(x - dx, y - dy, steps=8)
             page.mouse.up()
 
-        canvas = page.locator('#html-view-viewport').bounding_box()
-        expect(controls).not_to_be_visible()
-        tools.hover()
+        expect(tools).not_to_be_visible()
         expect(controls).to_be_visible()
-        assert page.locator('#html-view-viewport').bounding_box() == canvas
-        expect(page.locator('#project-links')).not_to_be_visible()
-        page.mouse.move(canvas['x'] + 350, canvas['y'] + 40)
-        expect(controls).not_to_be_visible()
-        tools.press('Enter')
-        expect(tools).to_have_attribute('aria-expanded', 'true')
-        page.keyboard.press('Tab')
-        expect(page.locator('#html-zoom-out')).to_be_focused()
-        page.keyboard.press('Escape')
-        expect(tools).to_be_focused()
-        expect(controls).not_to_be_visible()
-        tools.click()
+        for name in ('Insert card', 'Zoom out', 'Zoom in', 'Fit width', 'Fit page', 'Pan', 'Reload', 'Save'):
+            action = page.locator('#textpane .thead').get_by_role('button', name=name, exact=True)
+            expect(action.locator('svg.icon')).to_be_visible()
+            expect(action).to_have_text('')
+            assert action.get_attribute('title'), name
         expect(zoom).to_have_text("100%")
         controls.get_by_role("button", name="Zoom out", exact=True).click()
         expect(zoom).to_have_text("90%")
@@ -89,14 +80,12 @@ h1 {font-size:80px;margin:0}
         assert window_eval("innerWidth") >= 2400
         assert page.locator('#html-preview-frame').bounding_box()['width'] <= page.locator('#html-preview').bounding_box()['width'] + 1
         page.evaluate("setMarkupZoom(.1)")
-        tools.click()
         controls.get_by_role("button", name="Fit width", exact=True).click()
         page.wait_for_function("expected => Math.abs(activeTab().markupZoom - expected) < .002", arg=fit_zoom)
         assert page.evaluate("!activeTab().dirty")
         assert report.read_text() == original
         print("PASS: zoom and fit width reveal oversized HTML without altering its styles or source", flush=True)
 
-        tools.click()
         zoom.click()
         expect(zoom).to_have_text('100%')
         assert window_eval("innerWidth") >= 2400
@@ -105,7 +94,6 @@ h1 {font-size:80px;margin:0}
         page.evaluate('async path => { await closeTab(path); await openFile(path); }', str(report))
         expect(frame.locator('h1')).to_have_text('Large report')
         page.wait_for_function("!activeTab().markupCanvasSize")
-        tools.click()
         controls.get_by_role("button", name="Pan", exact=True).click()
         expect(surface).to_be_visible()
         drag(180, 120)
@@ -126,28 +114,25 @@ h1 {font-size:80px;margin:0}
         surface.press("Escape")
         expect(surface).not_to_be_visible()
         expect(page.locator('#html-pan-toggle')).to_have_attribute('aria-pressed', 'false')
-        expect(tools).to_be_focused()
+        expect(page.locator('#html-pan-toggle')).to_be_focused()
         print("PASS: dragging, keyboard, and wheel pan the document and nested scrollers without editing", flush=True)
 
-        tools.click()
         controls.get_by_role("button", name="Zoom out", exact=True).click()
         frame.locator('#editable').click()
-        expect(controls).not_to_be_visible()
+        expect(controls).to_be_visible()
         frame.locator('#editable').evaluate("""el => {
           const range = document.createRange(); range.selectNodeContents(el);
           const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range);
         }""")
         page.keyboard.insert_text("Edited while zoomed")
         expect(frame.locator('#editable')).to_have_text('Edited while zoomed')
-        expect(tools).to_have_attribute('aria-description', 'unsaved')
-        tools.click()
+        expect(page.locator('#text-status')).to_have_text('unsaved')
         page.click('#text-save')
         page.wait_for_function("!activeTab().dirty && !activeTab().saveInFlight")
         saved = report.read_text()
         assert 'Edited while zoomed' in saved
         assert '--markup-zoom' not in saved and 'html-pan-surface' not in saved
         assert 'data-gusnotebook-runtime' not in saved
-        tools.click()
         controls.get_by_role("button", name="Pan", exact=True).click()
         page.evaluate("path => openFile(path)", str(other))
         expect(frame.locator('h1')).to_have_text('Other report')
@@ -157,7 +142,6 @@ h1 {font-size:80px;margin:0}
         expect(frame.locator('#editable')).to_have_text('Edited while zoomed')
         expect(zoom).to_have_text('90%')
         expect(surface).to_be_visible()
-        tools.click()
         page.click('#text-reload')
         expect(frame.locator('#editable')).to_have_text('Edited while zoomed')
         expect(zoom).to_have_text('90%')
@@ -165,13 +149,11 @@ h1 {font-size:80px;margin:0}
         print("PASS: editing and clean saves still work; view settings stay with each open document", flush=True)
 
         page.set_viewport_size({"width":600, "height":900})
-        tools.click()
         expect(controls).to_be_visible()
         assert controls.bounding_box()['x'] + controls.bounding_box()['width'] <= 600
         page.evaluate("path => openFile(path)", str(svg))
         expect(frame.locator('text')).to_have_text('Large SVG')
-        expect(controls).not_to_be_visible()
-        tools.click()
+        expect(controls).to_be_visible()
         expect(page.locator('#html-insert-card')).not_to_be_visible()
         controls.get_by_role("button", name="Fit width", exact=True).click()
         page.wait_for_function("activeTab().markupZoom < .3")

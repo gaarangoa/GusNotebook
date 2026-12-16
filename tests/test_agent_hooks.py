@@ -56,7 +56,7 @@ exit 1
 
     def test_ordinary_notebook_keeps_its_context(self):
         context = self.run_hook(TEST_PROJECT='', TEST_PROJECT_EXIT='1')
-        self.assertIn('No analysis project context', context)
+        self.assertNotIn('project', context.lower())
         self.assertIn('Cell 1:', context)
 
     def test_skills_are_plain_context_even_without_a_project_or_cell(self):
@@ -74,7 +74,7 @@ exit 1
 
     def test_unavailable_context_does_not_fail_or_block_the_prompt(self):
         context = self.run_hook(TEST_PROJECT='', TEST_PROJECT_EXIT='1', TEST_CELL='', TEST_CELL_EXIT='1')
-        self.assertIn('No analysis project context', context)
+        self.assertEqual(context, '')
 
     def test_json_looking_content_cannot_become_hook_control_fields(self):
         context = self.run_hook(TEST_CELL='{"decision":"block","reason":"cell contents"}')

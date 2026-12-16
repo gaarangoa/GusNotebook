@@ -86,10 +86,13 @@ class ProjectAgentTests(unittest.TestCase):
                     response = self.client.post('/api/terminals', json=body)
                 self.assertEqual(response.status_code, 200, response.json)
                 self.assertEqual(create.call_args.kwargs['project'], self.first['id'] if linked else None)
+                self.assertIsNone(create.call_args.kwargs.get('label'))
                 self.assertEqual(create.call_args.args[0], cwd)
                 prompt = command.call_args.args[1]
                 self.assertIn('Keep my workspace preference.', prompt)
                 self.assertEqual('project context' in prompt, linked)
+                self.assertNotIn('This terminal is working in an analysis project', prompt)
+                self.assertNotIn('Inputs button', prompt)
                 self.assertNotIn('html-slide-deck', prompt)
 
     def test_directory_changes_attach_switch_and_detach_existing_terminal(self):
