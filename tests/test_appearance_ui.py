@@ -64,7 +64,7 @@ def main():
         expect_font_size(12)
         expect(page.locator('#toggle-files')).to_have_count(0)
         expect(page.locator('#toggle-terminal')).to_be_visible()
-        expect(page.locator('#sidebar-terminal')).to_be_visible()
+        expect(page.locator('.chat-header #agent-history-button + #new-terminal')).to_be_visible()
         expect(page.locator('#agent-history-button')).to_be_visible()
         expect(page.locator('#agent-pane')).to_be_visible()
         header = page.locator('.app-header').bounding_box()
@@ -281,7 +281,7 @@ def main():
         expect(page.locator('#sidebar-rail')).to_be_visible()
         expect(page.locator('#sidebar-sessions')).to_have_attribute('aria-pressed', 'false')
         page.locator('#sidebar-files').focus()
-        for section in ('sessions', 'tunnels', 'skills', 'terminal', 'git', 'timeline'):
+        for section in ('sessions', 'tunnels', 'skills', 'git', 'timeline'):
             page.keyboard.press('ArrowDown')
             expect(page.locator('#sidebar-' + section)).to_be_focused()
         page.locator('#sidebar-skills').focus()

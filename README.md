@@ -70,7 +70,7 @@ close it there and choose **Retry**, or choose **Fork** to work on a copy.
 For raw output, click the terminal icon beside the message box. **Back to chat**
 restores the same draft and session. If Claude asks about folder trust, click
 **Review setup**, make your choice, and send your draft once setup is complete.
-Use **New terminal** in the left sidebar to open a plain shell in the folder
+Use **New terminal** beside **Agent sessions** in the right panel to open a plain shell in the folder
 shown in **Files**. The top-right panel button shows or hides chats and terminals.
 
 ## Comment on a selection
@@ -91,7 +91,7 @@ without completion hooks use a pause in terminal output as a fallback.
 ## Phone browsers
 
 Open the same workspace link on your phone. Tap the top-right panel button
-to show your chats, or **New terminal** in the left sidebar to start a shell.
+to show your chats. Tap **New terminal** beside **Agent sessions** to start a shell.
 Type in the message box and tap **Send**.
 Use the arrow keys and **Enter** for choices inside the terminal. Each open
 terminal keeps its own draft while you switch tabs. If the connection drops,

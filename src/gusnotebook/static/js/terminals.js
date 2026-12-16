@@ -45,12 +45,15 @@ if (!document.querySelector('#agent-pane > .chat-header')) {
   tabs.before(header);
   header.append(tabs, historyButton);
 }
+const oldShellButton = document.getElementById('sidebar-terminal') || oldAgentBar?.querySelector('button[onclick*="shell"]');
+if (oldShellButton) {
+  oldShellButton.className = '';
+  oldShellButton.id = 'new-terminal';
+  oldShellButton.setAttribute('aria-controls', 'terminal-stack');
+  oldShellButton.innerHTML = icon('shell');
+  document.getElementById('agent-history-button').after(oldShellButton);
+}
 if (oldAgentBar) {
-  const shellButton = oldAgentBar.querySelector('button[onclick*="shell"]');
-  shellButton.className = 'sidebar-button';
-  shellButton.id = 'sidebar-terminal';
-  shellButton.innerHTML = icon('shell');
-  document.getElementById('sidebar-sessions').after(shellButton);
   document.getElementById('toggle-terminal').innerHTML = icon('panel');
   oldAgentBar.remove();
 }
