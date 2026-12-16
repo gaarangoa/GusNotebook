@@ -62,7 +62,6 @@ function currentMarkupFrame(t, frame) {
 function syncMarkupAvailability(t) {
   const readOnly = !!t?.previewOnly;
   document.getElementById('text-save').disabled = readOnly;
-  document.getElementById('html-insert-card').disabled = readOnly;
   if (readOnly) document.getElementById('text-status').textContent = 'Preview only · restart server to edit';
 }
 
@@ -490,7 +489,6 @@ function showActive() {
   textPane.classList.toggle('on', kind === 'text' || kind === 'table');
   textPane.classList.toggle('markup', isMarkupTab(t));
   syncMarkupViewControls();
-  document.getElementById('html-insert-card').hidden = !isMarkupTab(t) || t.language === 'svg';
   showMarkdownFile(t);
   showTableFile(t);
   showJsonFile(t);

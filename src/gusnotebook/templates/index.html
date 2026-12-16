@@ -27,9 +27,9 @@
   <nav class="sidebar-rail" id="sidebar-rail" aria-label="Sidebar sections">
     <button class="sidebar-button" id="sidebar-files" onclick="showSidebarSection('files', true)" aria-label="Files" title="Files" aria-controls="sidebar-files-pane" aria-pressed="true"><span data-icon="folder"></span></button>
     <button class="sidebar-button" id="sidebar-sessions" onclick="showSidebarSection('sessions', true)" aria-label="Sessions" title="Sessions" aria-controls="sessions" aria-pressed="false"><span data-icon="sessions"></span></button>
-    <button class="sidebar-button" id="sidebar-terminal" onclick="openTerminal(null,'shell')" aria-label="New terminal in the directory shown in Files" title="New terminal in the directory shown in Files" aria-controls="agent-pane"><span data-icon="shell"></span></button>
-    <button class="sidebar-button" id="sidebar-skills" onclick="showSidebarSection('skills', true)" aria-label="Skills" title="Skills" aria-controls="skills" aria-pressed="false"><span data-icon="skills"></span></button>
     {% if LOCAL_TUNNEL_MANAGER %}<button class="sidebar-button" id="sidebar-tunnels" onclick="showSidebarSection('tunnels', true)" aria-label="Tunnels" title="Tunnels" aria-controls="tunnels" aria-pressed="false"><span data-icon="tunnel"></span></button>{% endif %}
+    <button class="sidebar-button" id="sidebar-skills" onclick="showSidebarSection('skills', true)" aria-label="Skills" title="Skills" aria-controls="skills" aria-pressed="false"><span data-icon="skills"></span></button>
+    <button class="sidebar-button" id="sidebar-terminal" onclick="openTerminal(null,'shell')" aria-label="New terminal in the directory shown in Files" title="New terminal in the directory shown in Files" aria-controls="agent-pane"><span data-icon="shell"></span></button>
     <button class="sidebar-button" id="sidebar-git" onclick="showSidebarSection('git', true)" aria-label="Git" title="Git" aria-controls="git-pane" aria-pressed="false"><span data-icon="git"></span></button>
     <button class="sidebar-button" id="sidebar-timeline" onclick="Timeline.open()" aria-label="History" title="History" aria-haspopup="dialog" aria-controls="timeline-back"><span data-icon="history"></span></button>
     <button class="sidebar-button" id="accounts-button" onclick="toggleAccounts(event)" aria-label="Accounts" title="Accounts" aria-haspopup="dialog" aria-controls="accounts-popover" aria-expanded="false"><span data-icon="account"></span><span class="account-dot" hidden></span></button>
@@ -241,8 +241,6 @@
     <div class="textpane" id="textpane">
       <div class="thead">
         <span id="text-lang"></span>
-        <button class="files-btn" id="html-insert-card" hidden onclick="markupCommand('insert-card')"
-                title="Insert a card after the current block" aria-label="Insert card">+</button>
         <div id="html-view-controls" class="html-view-controls" role="group" aria-label="Document view" hidden>
           <button class="files-btn" id="html-zoom-out" onclick="stepMarkupZoom(-1)" title="Zoom out" aria-label="Zoom out">−</button>
           <button class="files-btn" id="html-zoom-reset" onclick="resetMarkupZoom()" title="Reset zoom to 100%" aria-label="Reset zoom to 100%">100%</button>

@@ -60,7 +60,7 @@ def main():
         check_toolbar('#textpane .thead')
         language = page.locator('#text-lang')
         expect(language).to_be_hidden()
-        for selector in ('#html-view-controls', '#html-insert-card', '#text-save', '#text-reload'):
+        for selector in ('#html-view-controls', '#text-save', '#text-reload'):
             expect(page.locator('#textpane .thead ' + selector)).to_be_visible()
         document = page.locator('.left').bounding_box()
         assert page.locator('#agent-pane').bounding_box()['x'] >= document['x'] + document['width']

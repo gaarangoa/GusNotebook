@@ -4,6 +4,13 @@ const phoneView = matchMedia('(max-width: 760px), (pointer: coarse) and (max-wid
 const layoutDefaults = {filesWidth: 240, termWidth: 360, files: true, terminal: true, focus: false, sidebarSection: 'files'};
 const sidebarSections = {files: 'sidebar-files-pane', sessions: 'sessions', skills: 'skills', git: 'git-pane'};
 if (document.getElementById('sidebar-tunnels')) sidebarSections.tunnels = 'tunnels';
+// Keep visual and keyboard order together on servers still serving the old template.
+if (document.getElementById('sidebar-sessions').nextElementSibling?.id === 'sidebar-terminal') {
+  const skills = document.getElementById('sidebar-skills');
+  const tunnels = document.getElementById('sidebar-tunnels');
+  if (tunnels) skills.before(tunnels);
+  skills.after(document.getElementById('sidebar-terminal'));
+}
 let layoutPrefs = {...layoutDefaults};
 try {
   const saved = JSON.parse(localStorage.getItem(LAYOUT_KEY)) || {};

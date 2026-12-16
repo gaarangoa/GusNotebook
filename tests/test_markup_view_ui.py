@@ -62,7 +62,8 @@ h1 {font-size:80px;margin:0}
 
         expect(tools).not_to_be_visible()
         expect(controls).to_be_visible()
-        for name in ('Insert card', 'Zoom out', 'Zoom in', 'Fit width', 'Fit page', 'Pan', 'Reload', 'Save'):
+        expect(page.locator('#html-insert-card')).to_have_count(0)
+        for name in ('Zoom out', 'Zoom in', 'Fit width', 'Fit page', 'Pan', 'Reload', 'Save'):
             action = page.locator('#textpane .thead').get_by_role('button', name=name, exact=True)
             expect(action.locator('svg.icon')).to_be_visible()
             expect(action).to_have_text('')
@@ -154,7 +155,6 @@ h1 {font-size:80px;margin:0}
         page.evaluate("path => openFile(path)", str(svg))
         expect(frame.locator('text')).to_have_text('Large SVG')
         expect(controls).to_be_visible()
-        expect(page.locator('#html-insert-card')).not_to_be_visible()
         controls.get_by_role("button", name="Fit width", exact=True).click()
         page.wait_for_function("activeTab().markupZoom < .3")
         assert window_eval("innerWidth") >= 2400

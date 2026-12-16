@@ -102,7 +102,9 @@ document.getElementById('interactive').addEventListener('click', function () {
         print("PASS: formatting preserves nested markup, links, agent selection, and undo/redo", flush=True)
 
         select("#intro", collapse=True)
-        page.get_by_role("button", name="Insert card", exact=True).click()
+        expect(page.get_by_role("button", name="Insert card", exact=True)).to_have_count(0)
+        # The editor still supports cards even without a creation button in the toolbar.
+        page.evaluate("markupCommand('insert-card')")
         card = frame.locator('[data-gusnb-card="1"]')
         expect(card).to_have_count(1)
         assert card.evaluate("el => el.previousElementSibling.id") == "intro"
@@ -209,14 +211,12 @@ document.getElementById('interactive').addEventListener('click', function () {
         page.evaluate('path => openFile(path)', str(diagram))
         expect(frame.locator('text')).to_have_text('SVG title')
         expect(tools).not_to_be_attached()
-        expect(page.locator('#html-insert-card')).not_to_be_visible()
         with page.expect_response(lambda response: selects_html(response, 'SVG title')) as svg_selection:
             select('text')
         selection_data = svg_selection.value.request.post_data_json['selection']
         assert selection_data['document'].startswith('<?xml version="1.0"?>')
         assert selection_data['document'][selection_data['start']:selection_data['end']] == 'SVG title'
         page.evaluate("path => switchTab(path)", notebook)
-        expect(page.locator("#html-insert-card")).not_to_be_visible()
         cell = page.evaluate("addCell('code')")
         paste_text = "# ordinary notebook paste\nprint('still works')"
         page.evaluate("text => navigator.clipboard.writeText(text)", paste_text)
