@@ -163,12 +163,14 @@ img{display:block;width:240px;max-width:100%;height:auto;margin:12px 0}
         print('PASS: newly pasted PNGs have the same drag and resize controls as existing images', flush=True)
 
         final = geometry()
+        page.locator('#document-tools-toggle').click()
         page.click('#text-save')
         page.wait_for_function('!activeTab().dirty && !activeTab().saveInFlight')
         saved = report.read_text()
         assert 'data-gusnotebook-runtime' not in saved and 'image-handle' not in saved
         assert 'contenteditable="true"' not in saved
         assert 'plot.png' in saved and asset.read_bytes() == png
+        page.locator('#document-tools-toggle').click()
         page.click('#text-reload')
         expect(image).to_have_css('width', '400px')
         for key, value in final.items():

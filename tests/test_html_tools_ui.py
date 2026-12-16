@@ -102,6 +102,7 @@ document.getElementById('interactive').addEventListener('click', function () {
         print("PASS: formatting preserves nested markup, links, agent selection, and undo/redo", flush=True)
 
         select("#intro", collapse=True)
+        page.locator('#document-tools-toggle').click()
         page.get_by_role("button", name="Insert card", exact=True).click()
         card = frame.locator('[data-gusnb-card="1"]')
         expect(card).to_have_count(1)
@@ -179,6 +180,7 @@ document.getElementById('interactive').addEventListener('click', function () {
         expect(frame.locator("#interactive")).to_have_attribute("data-clicks", "1")
         select("#chart svg text")
         expect(formatting).not_to_be_visible()
+        page.locator('#document-tools-toggle').click()
         page.click("#text-save")
         page.wait_for_function("!activeTab().dirty && !activeTab().saveInFlight")
         saved = report.read_text()
@@ -187,6 +189,7 @@ document.getElementById('interactive').addEventListener('click', function () {
         assert '<svg' not in saved  # generated SVG remains generated, not duplicated
         assert 'data-gusnb-card="1"' in saved and 'pasted-image-' in saved
         assert 'data:image/' not in saved
+        page.locator('#document-tools-toggle').click()
         page.click("#text-reload")
         expect(frame.locator('[data-gusnb-card] h3')).to_have_text("Study summary")
         expect(frame.locator('img[src^="pasted-image-"]')).to_have_count(2)

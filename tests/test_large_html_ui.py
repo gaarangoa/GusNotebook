@@ -42,6 +42,7 @@ def main():
         page.keyboard.insert_text('Edited large report')
         expect(frame.locator('#intro')).to_have_text('Edited large report')
         page.wait_for_function('activeTab().text.includes("Edited large report")')
+        page.locator('#document-tools-toggle').click()
         page.click('#text-save')
         page.wait_for_function('!activeTab().dirty && !activeTab().saveInFlight && !activeTab().markupSavePending')
         saved = report.read_text()

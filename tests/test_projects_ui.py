@@ -43,7 +43,12 @@ def main():
         page.evaluate("cmd => findTerm(activeTerm).ws.send(cmd + '\\r')", command + ' > ' + shlex.quote(str(work / 'created.json')))
         page.wait_for_function("active?.endsWith('/Browser Study-01/results/reports/deck.html')", timeout=15000)
         expect(page.locator('#html-preview-frame')).to_be_visible()
-        expect(page.locator('#project-links')).to_be_visible()
+        tools = page.get_by_role('button', name='Document tools', exact=True)
+        header = page.locator('.app-header').bounding_box()
+        assert page.locator('#html-preview').bounding_box()['y'] == header['y'] + header['height']
+        expect(page.locator('#project-links')).not_to_be_visible()
+        tools.hover()
+        expect(page.locator('#document-tools-panel #project-links')).to_be_visible()
         document = page.locator('.left').bounding_box()
         assert page.locator('#agent-pane').bounding_box()['x'] >= document['x'] + document['width']
         assert page.evaluate('activeTerm') == terminal_id
@@ -120,6 +125,7 @@ def main():
             'parameters':{'minimum_x':3}, 'producer':{'path':str(notebook_path), 'cell_id':data_cell}})
         assert recorded['processed_data'][0]['producer']['execution_observed']
         assert len(command('data')['processed_data']) == 1
+        tools.click()
         page.locator('#project-data').click()
         expect(page.locator('#markdown-preview')).to_be_visible()
         expect(page.locator('#markdown-preview')).to_contain_text('Measurements with x at least three')
@@ -197,7 +203,8 @@ def main():
         # Reattach the same terminal and restore the ordinary tabs on reload.
         page.reload(wait_until='domcontentloaded')
         page.wait_for_function("booted && active?.endsWith('/reports/deck.html')")
-        expect(page.locator('#project-links')).to_be_visible()
+        expect(tools).to_have_attribute('aria-expanded', 'false')
+        expect(page.locator('#project-label')).to_have_text('Browser Study-01')
         page.wait_for_function("id => terms.some(t => t.id === id)", arg=terminal_id)
         expect(plot.locator('svg .bar')).to_have_count(3)
         page.evaluate('AppAppearance.toggle()')
@@ -254,6 +261,7 @@ def main():
         assert f'data-gusnb-cell-id="{named_cell}"' in named_output.read_text()
         # Refresh through the ordinary project view, then select the new notebook.
         page.evaluate('id => ProjectWorkspace.openProject(id)', pid)
+        tools.click()
         page.locator('#project-notebook').click()
         expect(page.get_by_role('menuitem', name='analysis', exact=True)).to_be_visible()
         page.get_by_role('menuitem', name='cohort_characterization', exact=True).click()

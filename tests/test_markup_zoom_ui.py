@@ -53,6 +53,7 @@ iframe{width:60vw;height:20vh;border:0}button{position:absolute;left:70vw;top:70
         assert report.read_text() == original and page.evaluate('!activeTab().dirty')
         print('PASS: text, responsive images, and nested frames visually scale without reflowing the document', flush=True)
 
+        page.locator('#document-tools-toggle').click()
         page.get_by_role('button', name='Pan', exact=True).click()
         surface = page.locator('#html-pan-surface')
         box = surface.bounding_box()
@@ -72,6 +73,7 @@ iframe{width:60vw;height:20vh;border:0}button{position:absolute;left:70vw;top:70
         expect(frame.locator('h1')).to_have_text('Responsive report')
         expect(page.locator('#html-zoom-reset')).to_have_text('200%')
         assert canvas.evaluate('el => [el.scrollLeft, el.scrollTop]') == saved_scroll
+        page.locator('#document-tools-toggle').click()
         page.get_by_role('button', name='Reset zoom to 100%', exact=True).click()
         expect(page.locator('#html-zoom-reset')).to_have_text('100%')
         assert canvas.evaluate('el => [el.scrollLeft, el.scrollTop]') == [0, 0]

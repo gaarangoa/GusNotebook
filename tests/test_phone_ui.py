@@ -45,12 +45,23 @@ def run(browser, device, url, work):
     assert frame.locator('body').evaluate('() => window.origin') == 'null'
     expect(page.locator('#html-preview-frame')).to_have_attribute('sandbox', 'allow-scripts')
     assert not outside, outside
+    tools = page.get_by_role('button', name='Document tools', exact=True)
+    panel = page.locator('#document-tools-panel')
+    expect(panel).not_to_be_visible()
+    tools.tap()
+    expect(panel).to_be_visible()
+    assert panel.evaluate('el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth')
+    preview = page.locator('#html-preview-frame').bounding_box()
+    page.touchscreen.tap(preview['x'] + preview['width'] / 2, preview['y'] + preview['height'] - 40)
+    expect(panel).not_to_be_visible()
     frame.locator('h1').tap()
     frame.locator('h1').evaluate("node => { document.body.focus(); getSelection().selectAllChildren(node); }")
     page.keyboard.insert_text('Revised results')
     expect(frame.locator('h1')).to_have_text('Revised results')
     page.wait_for_function('activeTab().dirty')
+    tools.tap()
     page.locator('#text-save').tap()
+    expect(panel).not_to_be_visible()
     page.wait_for_function('!activeTab().dirty')
     saved = (work/'Report.html').read_text()
     assert 'Revised results' in saved and 'data-gusnb-original' not in saved and 'base64,' not in saved

@@ -411,6 +411,7 @@ def main():
         pg.wait_for_function("activeTab().externalConflict", timeout=15000)
         check("a disk save does not overwrite an unsaved visual edit",
               pg.locator("#text-status").inner_text(), "changed on disk · reload")
+        pg.locator('#document-tools-toggle').click()
         pg.locator("#text-save").click()
         pg.locator("#ask-back.on").wait_for(timeout=15000)
         check("saving a stale dirty buffer asks before discarding",
