@@ -2,6 +2,7 @@ import {Marked} from 'marked';
 import katex from 'katex';
 import DOMPurify from 'dompurify';
 import {renderMarkdownCode} from './markdown-code.js';
+import {markdownEdits} from './markdown-edit.js';
 
 // Tokenize before Markdown can consume TeX backslashes, underscores or HTML.
 // A separate parser keeps math syntax out of app help.
@@ -73,7 +74,8 @@ export function renderNotebookMarkdown(source) {
   });
 }
 
-export function renderMarkdownFileFragment(source) {
+export function renderMarkdownFileFragment(source, register) {
+  source = (source || '').replace(/\r\n?/g, '\n');
   // Insert app-generated math and code only after sanitizing file HTML, so raw
   // HTML cannot supply styles, classes, MathML, or controls. Markers are private.
   const prefix = `gusnotebook-content-${crypto.getRandomValues(new Uint32Array(4)).join('-')}-`;
@@ -86,10 +88,14 @@ export function renderMarkdownFileFragment(source) {
   const parser = mathMarkdown(token => placeholder(DOMPurify.sanitize(renderMath(token), {
     RETURN_DOM_FRAGMENT: true, ADD_TAGS: ['semantics', 'annotation'],
   })));
-  parser.use({renderer: {
-    code(text, info) {
+  let edits;
+  parser.use({extensions: [{
+    name: 'code',
+    renderer(token) {
+      const {text, lang:info} = token;
       const source = text.replace(/\n$/, '') + '\n';
       const code = renderMarkdownCode(source, info);
+      edits?.code(token, code.querySelector('pre code'));
       if ((info || '').trim().split(/\s+/, 1)[0].toLowerCase() !== 'mermaid') {
         return placeholder(code);
       }
@@ -110,16 +116,19 @@ export function renderMarkdownFileFragment(source) {
       block.append(diagram, status, details);
       return placeholder(block);
     },
-  }});
-  const fragment = DOMPurify.sanitize(parser.parse(source || ''), {
+  }]});
+  const tokens = parser.lexer(source);
+  if (register) edits = markdownEdits(source, tokens, placeholder);
+  const fragment = DOMPurify.sanitize(parser.parser(tokens), {
     RETURN_DOM_FRAGMENT: true, USE_PROFILES: {html: true}, ALLOW_DATA_ATTR: false,
     FORBID_TAGS: ['style', 'form', 'button', 'textarea', 'select', 'iframe', 'video', 'audio', 'picture', 'source'],
-    FORBID_ATTR: ['style', 'class', 'id', 'name', 'srcset'],
+    FORBID_ATTR: ['style', 'class', 'id', 'name', 'srcset', 'contenteditable'],
   });
   fragment.querySelectorAll('span').forEach(placeholder => {
     const node = content.get(placeholder.textContent);
     if (!node || placeholder.childElementCount) return;
     placeholder.replaceWith(node);
   });
+  edits?.bind(fragment, register);
   return fragment;
 }

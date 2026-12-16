@@ -14,9 +14,13 @@ Filter by agent or search by title, folder name, or session ID. Counts in the
 tree include all matching sessions in each folder and its subfolders. Hover
 over a session title or open **History** to see its full folder path.
 
-Click a conversation to load it in its saved working directory, or
-focus its existing terminal if it is already open. Use the row's **History**
-button for a text preview. **All sessions** returns to the list; the history
+Click a conversation to load it in its saved working directory. If it's already
+open here, GusNotebook focuses its terminal. If it's open in another workspace,
+choose **Close and resume here** to stop that terminal and reopen the saved
+conversation with this workspace's instructions. This interrupts work running
+in that terminal. **Cancel** leaves it running. Other terminals stay open.
+
+Use the row's **History** button for a text preview. **All sessions** returns to the list. The history
 button stays available after resuming. The preview also offers **Resume in
 terminal**, and remains available when the agent CLI is not installed.
 

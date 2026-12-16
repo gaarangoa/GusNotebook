@@ -274,7 +274,11 @@ def cmd_set(args):
 
 def cmd_prompt_context(args):
     """Report the provider's hook payload and print this turn's skills."""
-    response = call("/api/prompt", "POST", json.load(sys.stdin), timeout=2)
+    payload = json.load(sys.stdin)
+    if args.finished:
+        # The Stop payload may contain the full response. Only send its turn ID.
+        payload = {"finished": True, "turn_id": payload.get("turn_id")}
+    response = call("/api/prompt", "POST", payload, timeout=2)
     sys.stdout.write(response.get("skill_context", ""))
 
 
@@ -550,9 +554,11 @@ def main():
     s.add_argument("--run", action="store_true")
     s.set_defaults(fn=cmd_set)
 
-    sub.add_parser(
+    hook = sub.add_parser(
         "prompt-context", help="read agent hook JSON from stdin and return selected skills"
-    ).set_defaults(fn=cmd_prompt_context)
+    )
+    hook.add_argument("--finished", action="store_true", help="report the end of the agent turn")
+    hook.set_defaults(fn=cmd_prompt_context)
 
     h = sub.add_parser(
         "here", help="the current cell or selected HTML/SVG region: read or replace")

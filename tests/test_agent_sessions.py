@@ -234,8 +234,50 @@ class AgentSessionRouteTests(SessionFixture):
         self.assertEqual(len(self.runtime.terms.list()), 1)
         self.assertEqual(self.launch('codex', '../secrets').status_code, 400)
         self.assertEqual(self.launch('claude', sid).status_code, 400)
-        terminal.workspace = 'another-workspace'
-        self.assertEqual(self.launch('codex', sid).status_code, 400)
+
+    @patch('gusnotebook.terminals.Session.start', lambda s: (setattr(s, 'alive', True) or s))
+    @patch('gusnotebook.terminals.codex_args', return_value=['-c', 'test=true'])
+    @patch('gusnotebook.terminals.shutil.which', return_value='/fake/cli')
+    def test_resume_in_another_workspace_requires_current_confirmation(self, which, args):
+        sid, path = write_session(self.codex, 'codex', self.work)
+        other_id, _ = write_session(self.codex, 'codex', self.work)
+        original = self.launch('codex', sid).json['id']
+        unrelated = self.launch('codex', other_id).json['id']
+        target = self.runtime.store.create('Analysis', str(self.work), switch=False)
+        target.instructions = 'Use this workspace'
+
+        def resume(**extra):
+            return self.client.post('/api/terminals', headers={'X-Session-Id': target.id},
+                                    json=dict(kind='codex', cwd=str(self.work), resume=sid, **extra))
+
+        conflict = resume()
+        self.assertEqual(conflict.status_code, 409)
+        self.assertEqual(conflict.json['code'], 'conversation_open_elsewhere')
+        self.assertEqual(conflict.json['source_name'], self.workspace.name)
+        self.assertEqual(conflict.json['destination_name'], target.name)
+        confirmation = conflict.json['replace_terminal']
+        self.assertEqual(confirmation['terminal'], original)
+        self.assertEqual(resume(replace_terminal=dict(confirmation, terminal=unrelated)).status_code, 409)
+        self.assertEqual(resume(replace_terminal=confirmation, project='missing').status_code, 400)
+        self.assertTrue(self.runtime.terms.get(original).alive)
+        self.assertEqual(target.terminals, [])
+
+        # A different window closed and reopened the conversation while the
+        # confirmation was on screen. The old prompt cannot close its successor.
+        self.client.delete('/api/terminals/' + original)
+        replacement = self.launch('codex', sid).json['id']
+        self.assertEqual(resume(replace_terminal=confirmation).status_code, 409)
+        self.assertTrue(self.runtime.terms.get(replacement).alive)
+        confirmed = resume(replace_terminal=resume().json['replace_terminal'])
+        self.assertEqual(confirmed.status_code, 200, confirmed.json)
+        args.assert_called_with(target.instructions)
+        self.assertEqual(confirmed.json['workspace'], target.id)
+        self.assertEqual(confirmed.json['agent_session'], sid)
+        self.assertEqual(target.terminals, [confirmed.json['id']])
+        self.assertEqual(self.workspace.terminals, [unrelated])
+        self.assertTrue(self.runtime.terms.get(unrelated).alive)
+        self.assertIsNone(self.runtime.terms.get(replacement))
+        self.assertTrue(path.exists())
 
     @patch('gusnotebook.terminals.Session.start', lambda s: (setattr(s, 'alive', True) or s))
     @patch('gusnotebook.terminals.claude_args', side_effect=lambda instructions, restrictions: ['--injected', instructions or ''])

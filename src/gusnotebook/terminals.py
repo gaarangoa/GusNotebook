@@ -366,6 +366,10 @@ FOCUS_HOOK = """#!/bin/sh
 # current target as context on every prompt.
 NB_URL=${{NB_URL:-{url}}}
 export NB_URL
+if [ "$1" = finish ]; then
+  {nb} prompt-context --finished >/dev/null 2>&1
+  exit 0
+fi
 (
 # Read the hook payload on stdin. Record history before edits and include
 # skills even when there is no project or focused document.
@@ -450,8 +454,10 @@ def session_settings_file(restrictions=None):
         return None, None
     try:
 
-        spec = {"hooks": {"UserPromptSubmit": [
-            {"hooks": [{"type": "command", "command": script}]}]}}
+        spec = {"hooks": {
+            "UserPromptSubmit": [{"hooks": [{"type": "command", "command": script}]}],
+            "Stop": [{"hooks": [{"type": "command", "command": shlex.quote(script) + " finish"}]}],
+        }}
         # Omitted entirely when nothing is restricted, so an unrestricted
         # session's argv is byte-for-byte what it was before this feature.
         rules = deny_rules(restrictions)
@@ -519,6 +525,8 @@ def codex_args(instructions=None):
         hook = ("[{hooks=[{type=\"command\",command=" + command
                 + ",timeout=5,additionalContextLimit=32000}]}]")
         args += ["--enable", "hooks", "-c", "hooks.UserPromptSubmit=" + hook]
+        finish = json.dumps(shlex.quote(script) + " finish")
+        args += ["-c", 'hooks.Stop=[{hooks=[{type="command",command=' + finish + ',timeout=3}]}]']
     return args
 
 

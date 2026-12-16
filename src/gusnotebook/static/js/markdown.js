@@ -14,7 +14,11 @@ function markdownFileUrl(t, value) {
 
 function renderMarkdownFile(t) {
   const preview = document.getElementById('markdown-preview');
-  const fragment = renderMarkdownFileFragment(t.text);
+  const source = (t.text || '').replace(/\r\n?/g, '\n');
+  const fields = [];
+  const fragment = renderMarkdownFileFragment(source, (node, from, to, read) => {
+    fields.push({node, from, to, read});
+  });
   // Raw Markdown HTML must not take over app IDs, styles, or controls.
   fragment.querySelectorAll('input').forEach(input => { input.disabled = true; });
   const anchors = new Set();
@@ -65,14 +69,29 @@ function renderMarkdownFile(t) {
     wrapper.append(table);
   });
   // Scroll the whole pane while keeping the document at a comfortable width.
-  if (fragment.childNodes.length) {
-    const content = document.createElement('div');
-    content.className = 'markdown-content';
-    content.append(fragment);
-    preview.replaceChildren(content);
-  } else {
-    preview.replaceChildren();
-  }
+  const content = document.createElement('div');
+  content.className = 'markdown-content';
+  content.append(fragment);
+  connectMarkdownDocument(content, source, fields, text => {
+    if (activeTab() !== t || t.markdownMode === 'source' || !content.isConnected || text === t.text) return;
+    document.getElementById('text-editor').value = text;
+    markTextDirty();
+  });
+  preview.replaceChildren(content);
+  // Keep native typing, composition and undo intact while editing. Reparse
+  // newly typed Markdown when the user leaves the preview or presses Escape.
+  content.addEventListener('focusout', () => requestAnimationFrame(() => {
+    if (!content.isConnected || activeTab() !== t || t.markdownMode === 'source' ||
+        t.text === source || content.contains(document.activeElement) ||
+        document.activeElement.closest('#selection-comment')) return;
+    renderMarkdownFile(t);
+  }));
+  content.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !event.isComposing && event.target.isContentEditable) {
+      event.preventDefault();
+      preview.focus({preventScroll:true});
+    }
+  });
   preview.scrollTop = t.markdownScroll || 0;
   renderMarkdownMermaid(preview);
 }
@@ -103,6 +122,14 @@ document.getElementById('markdown-preview').addEventListener('scroll', event => 
 });
 
 document.getElementById('markdown-preview').addEventListener('click', async event => {
+  if (event.target === event.currentTarget && document.getSelection()?.isCollapsed) {
+    const tail = event.currentTarget.querySelector('.markdown-content > .md-edit:last-child');
+    if (tail && event.clientY >= tail.getBoundingClientRect().top) {
+      tail.closest('.markdown-content').focus({preventScroll:true});
+      document.getSelection().collapse(tail, tail.childNodes.length);
+    }
+    return;
+  }
   const copy = event.target.closest('.markdown-code-copy');
   if (copy) {
     const text = copy.closest('.markdown-code').querySelector('pre code').textContent;
@@ -137,6 +164,16 @@ document.getElementById('markdown-preview').addEventListener('click', async even
         copy.setAttribute('aria-label', 'Copy code');
       }, 2000);
     }
+    return;
+  }
+  if (event.detail && !document.getSelection()?.isCollapsed) {
+    event.preventDefault();
+    return;
+  }
+  const external = event.target.closest('a[target="_blank"]');
+  if (external?.isContentEditable && event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+    event.preventDefault();
+    window.open(external.href, '_blank', 'noopener,noreferrer');
     return;
   }
   const link = event.target.closest('a[data-md-path]');

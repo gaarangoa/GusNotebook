@@ -115,6 +115,10 @@ es.onerror = () => {
 };
 es.onmessage = (e) => {
   const msg = JSON.parse(e.data);
+  if (msg.type === 'comment_started' || msg.type === 'agent_finished') {
+    window.SelectionComments?.agentEvent(msg);
+    return;
+  }
   if (msg.type === 'project_opened') {
     if (msg.session === currentSession) window.ProjectWorkspace?.openProject(msg.project_id, msg.terminal);
     return;
@@ -159,8 +163,15 @@ es.onmessage = (e) => {
 
   // Every event names the notebook it came from. Record it on that tab, but
   // only touch the DOM when it's the tab on screen.
-  // A session's Claude exited — strike its tab through, keep the scrollback.
+  // Another window explicitly closed this terminal or resumed it elsewhere.
+  if (msg.type === 'terminal_removed') {
+    window.SelectionComments?.agentEvent(msg);
+    if (detachTerminal(msg.terminal)) loadSessions();
+    return;
+  }
+  // An agent exited on its own. Keep its tab and scrollback.
   if (msg.type === 'terminal_closed') {
+    window.SelectionComments?.agentEvent(msg);
     const s = findTerm(msg.terminal);
     if (s) { s.alive = false; renderTermTabs(); }
     return;
@@ -224,6 +235,7 @@ es.onmessage = (e) => {
         continue;
       }
       visual.text = msg.text;
+      window.SelectionComments?.replaced(visual, msg.selection_id);
       visual.diskVersion = msg.disk_version;
       visual.editRevision = (visual.editRevision || 0) + 1;
       visual.dirty = false;
@@ -359,7 +371,7 @@ es.onmessage = (e) => {
 
 document.addEventListener('keydown', (e) => {
   // Modal fields own their keys, including multiline input and Enter shortcuts.
-  if (document.querySelector('.modal-back.on, dialog[open]')) return;
+  if (document.querySelector('.modal-back.on, dialog[open]') || e.target.closest?.('.terminal-input, #selection-comment')) return;
   if (e.key && e.key.toLowerCase() === 's' && (e.metaKey || e.ctrlKey)) {
     e.preventDefault();
     e.stopPropagation();

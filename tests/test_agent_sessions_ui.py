@@ -67,7 +67,8 @@ else:
     url = os.environ['GUSNOTEBOOK_TEST_URL']
     with sync_playwright() as playwright:
         browser = launch_browser(playwright)
-        page = browser.new_page(viewport={'width':1440, 'height':960})
+        context = browser.new_context(viewport={'width':1440, 'height':960})
+        page = context.new_page()
         errors = []
         page.on('pageerror', lambda error: errors.append(str(error)))
         previews = []
@@ -272,7 +273,40 @@ else:
         expect(dialog).to_be_hidden()
         assert page.evaluate('terms.length') == 1
         assert page.evaluate('terms[0].agent_session') == codex_id
-        page.evaluate('async () => { await api("/api/terminals/" + terms[0].id, {method:"DELETE"}); }')
+        # A second workspace can cancel from the list or confirm from History.
+        original = page.evaluate('activeTerm')
+        owner = page.evaluate('sessionList.find(s => s.id === currentSession).name')
+        target = page.evaluate("""root => api('/api/sessions', {method:'POST',
+            body: JSON.stringify({name:'Analysis', root, switch:false})})""", str(work))
+        other = context.new_page()
+        other.set_viewport_size({'width': 390, 'height': 844})
+        other.on('pageerror', lambda error: errors.append(str(error)))
+        other.goto(url + '?session=' + target['id'], wait_until='domcontentloaded')
+        other.wait_for_function('booted')
+        other.locator('#toggle-terminal').click()
+        other.locator('#agent-history-button').click()
+        other_row = other.locator('.agent-history-row').filter(has_text='PCA result notes')
+        other_row.locator('.agent-history-view').click()
+        expect(other.locator('#ask-title')).to_contain_text('Analysis')
+        expect(other.locator('#ask-hint')).to_contain_text('“' + owner + '”')
+        expect(other.locator('#ask-hint')).to_contain_text('PCA result notes')
+        other.locator('#ask-back').get_by_role('button', name='Cancel', exact=True).click()
+        expect(other.locator('#agent-history-back')).to_be_visible()
+        assert other.evaluate('terms.length') == 0
+        assert page.evaluate('activeTerm') == original
+        assert page.evaluate('terms[0].ws.readyState') == 1
+        other_row.get_by_role('button', name='History', exact=True).click()
+        other.locator('#agent-history-resume').click()
+        other.get_by_role('button', name='Close and resume here', exact=True).click()
+        expect(other.locator('#agent-history-back')).to_be_hidden()
+        other.wait_for_function('terms.length === 1 && terms[0].ws.readyState === 1')
+        assert other.evaluate('terms[0].agent_session') == codex_id
+        assert other.evaluate('activeTerm') != original
+        page.wait_for_function('terms.length === 0 && activeTerm === null')
+        expect(page.locator('#term-tabs .tn')).to_have_count(0)
+        assert codex_path.exists()
+        other.evaluate('closeTerminal(activeTerm)')
+        other.close()
         button.click()
         codex_row = page.locator('.agent-history-row').filter(has_text='PCA result notes')
         expect(codex_row.get_by_role('button', name='Delete session', exact=True)).to_be_enabled()
@@ -305,7 +339,7 @@ else:
         expect(current_folder).to_have_attribute('data-path', str(work))
         assert not errors, errors
         browser.close()
-        print('PASS: folder catalog, previews, native rename/delete, confirmation, live-session protection, resume, and persistence')
+        print('PASS: folder catalog, previews, native rename/delete, cross-workspace resume, cancellation, and persistence')
 
 
 if __name__ == '__main__':

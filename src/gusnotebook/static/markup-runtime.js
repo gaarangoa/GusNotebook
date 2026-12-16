@@ -28,8 +28,34 @@
   var lastChangeSentRevision = -1;
   var lastSnapshot = null;
   var editingTools = null;
-  var toolsUrl = new URL('tools.js', script.src).href;
+  var toolsUrl = config.toolsUrl || new URL('tools.js', script.src).href;
   var imageRequests = new Map();
+  // srcdoc cannot resolve a local data URL against the document's folder.
+  // Keep external fetches native and relay only relative dataset reads.
+  if (config.toolsUrl) {
+    var nativeFetch = window.fetch.bind(window);
+    window.fetch = function (url, options) {
+      if (typeof url !== 'string' || /^(?:[a-z]+:|\/\/)/i.test(url) ||
+          !/\.(?:csv|tsv|json|jsonl|geojson|topojson)(?:[?#]|$)/i.test(url) ||
+          (options && options.method && options.method !== 'GET')) return nativeFetch(url, options);
+      return new Promise(function (resolve, reject) {
+        var channel = new MessageChannel();
+        var timer = setTimeout(function () {
+          channel.port1.close();
+          reject(new Error('Chart data timed out'));
+        }, 30000);
+        channel.port1.onmessage = function (event) {
+          var data = event.data;
+          clearTimeout(timer);
+          channel.port1.close();
+          resolve(data.error ? new Response('', {status:404}) :
+            new Response(data.text, {headers:{'Content-Type':data.mime}}));
+        };
+        parent.postMessage({channel:config.channel, nonce:config.nonce, kind:'chart-data', relative:url},
+                           config.parentOrigin, [channel.port2]);
+      });
+    };
+  }
 
   function uploadImages(files) {
     return new Promise(function (resolve, reject) {
@@ -226,7 +252,9 @@
   }
 
   function cleanClone(node, mapping) {
-    var clone = node.cloneNode(true);
+    // Restoring local URLs must not cause requests against the app's origin.
+    var clone = config.toolsUrl ? document.implementation.createHTMLDocument('').importNode(node, true)
+                                : node.cloneNode(true);
     if (mapping) {
       var mapNodes = function (live, copy) {
         mapping.set(live, copy);
@@ -237,6 +265,15 @@
       mapNodes(node, clone);
     }
     scrubGenerated(node, clone);
+    if (config.toolsUrl) {
+      ['src', 'href', 'poster'].forEach(function (name) {
+        var attr = 'data-gusnb-original-' + name;
+        clone.querySelectorAll('[' + attr + ']').forEach(function (el) {
+          if ((el.getAttribute(name) || '').startsWith('data:')) el.setAttribute(name, el.getAttribute(attr));
+          el.removeAttribute(attr);
+        });
+      });
+    }
     clone.querySelectorAll('[' + runtimeAttr + ']').forEach(function (el) {
       el.remove();
     });
@@ -331,8 +368,12 @@
       marked.slice(markerEnd + endToken.length);
     lastSnapshot = documentText;
     snapshotRevision = changeRevision;
-    return {document: documentText, start: start,
-            end: markerEnd - startToken.length, text: plainText};
+    // Python slices by Unicode code point. JS string offsets count a pair
+    // of UTF-16 surrogates (for example, an emoji) twice.
+    var end = markerEnd - startToken.length;
+    var pairs = /[\uD800-\uDBFF][\uDC00-\uDFFF]/g;
+    return {document:documentText, start:start - (documentText.slice(0, start).match(pairs) || []).length,
+            end:end - (documentText.slice(0, end).match(pairs) || []).length, text:plainText};
   }
 
   function sendToParent(message) {
@@ -494,9 +535,56 @@
     }
   }
 
+  // Only geometry and document content cross the preview boundary. The parent
+  // owns the comment input, agent choice, and explicit Send action.
+  var selectedObject = null;
+  var watchedComments = [];
+  var commentLayoutFrame = null;
+  function objectLabel(object) {
+    var src = object.getAttribute('data-gusnb-original-src') || object.getAttribute('src') || '';
+    return [object.alt, object.innerText, object.getAttribute('data-gusnb-snapshot'),
+            src.startsWith('data:') ? 'Embedded image' : src].filter(Boolean).join(' · ').slice(0, 500) || object.localName;
+  }
+  function commentRegion() {
+    var selection = document.getSelection();
+    var object = selectedViz || selectedObject;
+    if (object && object.isConnected && (!selection || selection.isCollapsed || selectedViz)) {
+      return {selector:elementPath(object), object:true, quote:objectLabel(object),
+              style:object.getAttribute('style'), boxes:CommentRanges.boxes(object)};
+    }
+    if (!selection || !selection.rangeCount || selection.isCollapsed || svgEditor) return null;
+    var range = selection.getRangeAt(0);
+    var root = range.commonAncestorContainer;
+    if (root.nodeType !== Node.ELEMENT_NODE) root = root.parentElement;
+    if (!root || !document.body.contains(root) || isRuntimeNode(root)) return null;
+    var anchor = CommentRanges.capture(root, range);
+    if (!anchor.text.trim()) return null;
+    return {selector:elementPath(root), anchor:anchor, quote:selection.toString(),
+            style:root.getAttribute('style'), boxes:CommentRanges.boxes(range)};
+  }
+
+  function updateCommentLayout() {
+    if (!watchedComments.length || commentLayoutFrame) return;
+    commentLayoutFrame = requestAnimationFrame(function () {
+      commentLayoutFrame = null;
+      var regions = watchedComments.map(function (item) {
+        var root = document.querySelector(item.selector);
+        var target = root && root.getAttribute('style') === item.style &&
+          (item.object ? objectLabel(root) === item.quote && root : CommentRanges.restore(root, item.anchor));
+        return {id:item.id, boxes:target ? CommentRanges.boxes(target) : null};
+      });
+      sendToParent({channel:config.channel, nonce:config.nonce, kind:'comment-layout', regions:regions});
+    });
+  }
+  var commentObserver = new MutationObserver(updateCommentLayout);
+
   function reportSelection() {
-    sendToParent({channel: config.channel, nonce: config.nonce,
-                  kind: 'selection', selection: selectedRange()});
+    var tools = document.querySelector('[' + runtimeAttr + '="authoring"]')?.shadowRoot;
+    var panel = selectedViz ? vizToolbar : tools?.querySelector('.panel:not([hidden])');
+    var region = commentRegion();
+    if (region && panel) region.toolbar = CommentRanges.boxes(panel)[0];
+    sendToParent({channel: config.channel, nonce: config.nonce, changed: changed,
+                  kind: 'selection', selection: selectedRange(), region:region});
   }
 
   function queueSelectionReport() {
@@ -517,6 +605,7 @@
   }
 
   function markChanged() {
+    updateCommentLayout();
     changed = true;
     changeRevision += 1;
     sendToParent({channel: config.channel, nonce: config.nonce, kind: 'dirty'});
@@ -738,6 +827,7 @@
     showVizSource(false);
     setVizTextEdit(false);
     selectedViz = block;
+    queueSelectionReport();
     if (!selectedViz) {
       setVizMoveMode(false);
       if (vizToolbar) vizToolbar.style.display = 'none';
@@ -1231,6 +1321,7 @@
   }, true);
 
   document.addEventListener('pointerdown', function (event) {
+    sendToParent({channel:config.channel, nonce:config.nonce, kind:'comment-hide'});
     var block = event.target.closest && event.target.closest('[data-gusnb-viz]');
     if (startVizDrag(event, block)) return;
   }, true);
@@ -1241,8 +1332,13 @@
   document.addEventListener('pointerup', endVizResize, true);
   document.addEventListener('pointercancel', endVizResize, true);
 
-  document.addEventListener('mouseup', function () {
+  document.addEventListener('mouseup', function (event) {
+    selectedObject = event.target.matches?.('img, [data-gusnb-card]') ? event.target : null;
     queueSelectionReport();
+  });
+  // Touch selection handles need not generate mouseup or keyup.
+  document.addEventListener('selectionchange', function () {
+    if (document.hasFocus() && !document.getSelection().isCollapsed) queueSelectionReport();
   });
   document.addEventListener('keyup', function (event) {
     if (event.key === 'Meta' || event.key === 'Control') return;
@@ -1306,6 +1402,14 @@
       clearTimeout(pendingImages.timer); imageRequests.delete(data.id);
       if (data.error) pendingImages.reject(new Error(data.error));
       else pendingImages.resolve(data.images);
+    } else if (data.command === 'watch-comments') {
+      watchedComments = data.regions;
+      commentObserver.disconnect();
+      if (watchedComments.length) {
+        commentObserver.observe(document.body, {subtree:true, childList:true, characterData:true,
+          attributeFilter:['alt','src','style','data-gusnb-snapshot']});
+        updateCommentLayout();
+      }
     } else if (data.command === 'save') {
       if (svgEditor) closeSvgEditor(false);
       send('save');
@@ -1334,6 +1438,8 @@
   });
 
   window.addEventListener('scroll', queueViewReport, {passive: true});
+  window.addEventListener('scroll', updateCommentLayout, {passive:true, capture:true});
+  window.addEventListener('resize', updateCommentLayout);
   window.addEventListener('scroll', positionVizToolbar, {passive: true, capture: true});
   window.addEventListener('resize', queueViewReport, {passive: true});
   window.addEventListener('resize', positionVizToolbar, {passive: true});

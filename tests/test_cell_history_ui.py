@@ -17,8 +17,10 @@ def main():
     notebook = work / 'cell audit.ipynb'
     report = work / 'report.html'
     report.write_text('<!doctype html><html><body><h1>Analysis report</h1><p>Results follow.</p></body></html>')
+    inline = 'Plot the median in each group using the same scale across all panels ' + 'and include the sample sizes ' * 10
     nbformat.write(nbformat.v4.new_notebook(cells=[nbformat.v4.new_code_cell('value = 1'),
-                                                 nbformat.v4.new_code_cell('untouched = True')]), notebook)
+                                                 nbformat.v4.new_code_cell('untouched = True'),
+                                                 nbformat.v4.new_code_cell('plot()', metadata={'inline_prompt': inline})]), notebook)
     with sync_playwright() as playwright:
         browser = launch_browser(playwright)
         context = browser.new_context(viewport={'width': 1440, 'height': 960},
@@ -30,8 +32,18 @@ def main():
         page.goto(url, wait_until='domcontentloaded')
         page.wait_for_selector('#tab-new')
         page.evaluate('path => openFile(path)', str(notebook))
-        page.wait_for_function('cells.length === 2 && cmViews.size === 2')
+        page.wait_for_function('cells.length === 3 && cmViews.size === 3')
         path, cell, untouched, session = page.evaluate('[active, cells[0].id, cells[1].id, currentSession]')
+        inline_strip = page.locator('.cell .ai-prompt:not(.claude)')
+        expect(inline_strip.locator('.pt')).to_have_text('Plot the median in each group using the same scale across all panels…')
+        assert page.evaluate('cells[2].prompt') == inline
+        assert page.evaluate("cellPromptCaption('Use a 0.05 threshold.')") == 'Use a 0.05 threshold.'
+        assert page.evaluate("cellPromptCaption(visAgentPrompt(cells[2], 'Plot rates. Include counts.'))") == 'Plot rates…'
+        assert page.evaluate("cellPromptCaption('x'.repeat(200))") == 'x' * 71 + '…'
+        inline_strip.evaluate("el => el.style.width = '250px'")
+        assert inline_strip.locator('.pt').evaluate(
+            'el => el.scrollWidth > el.clientWidth && el.scrollHeight === el.clientHeight && getComputedStyle(el).textOverflow === "ellipsis"')
+        inline_strip.evaluate("el => el.style.removeProperty('width')")
         page.evaluate('id => api("/api/focus" + nbq(), {method:"POST", body:JSON.stringify({cell_id:id})})', cell)
         headers = {'X-Session-Id': session, 'X-Terminal-Id': 'history-test-agent'}
         first = 'Use medians and exclude missing observations.\n' + 'Retain this full instruction. ' * 30
@@ -45,16 +57,18 @@ def main():
             assert response.ok, response.text()
 
         send_request(first, 'value = 2')
+        strip = page.locator(f'.cell[data-id="{cell}"] .ai-prompt.claude')
+        expect(strip.locator('.pt')).to_have_text('Use medians and exclude missing observations…')
         source = "from IPython.display import display, HTML\ndisplay(HTML('<table><tr><th>Median</th></tr><tr><td>2</td></tr></table>'))"
         send_request(second, source)
-        strip = page.locator(f'.cell[data-id="{cell}"] .ai-prompt.claude')
-        expect(strip.locator('.pt')).to_have_text(second)
+        expect(strip.locator('.pt')).to_have_text('Keep the comparison descriptive…')
         expect(strip).to_contain_text('2 requests')
         history_button = page.locator(f'.cell[data-id="{cell}"] .gutter-acts').get_by_role('button', name='Open cell history', exact=True)
         history_button.press('Enter')
         expect(page.locator('#cell-history-back')).to_be_visible()
         requests = page.locator('.cell-history-event[data-event-kind="request"]')
         expect(requests).to_have_count(2)
+        expect(requests.first.locator('.cell-history-text')).to_have_text(second)
         expect(requests.last.locator('.cell-history-text')).to_have_text(first)
         assert page.locator('#cell-history-list img').count() == 0
         expect(page.locator('#cell-history-list')).to_contain_text('Source changes')

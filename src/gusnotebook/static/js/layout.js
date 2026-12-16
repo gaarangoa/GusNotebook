@@ -1,5 +1,6 @@
 /* Persist preferred widths, while adapting the visible layout to the window. */
 const LAYOUT_KEY = 'gusnotebook.layout';
+const phoneView = matchMedia('(max-width: 760px), (pointer: coarse) and (max-width: 1024px)');
 const layoutDefaults = {filesWidth: 240, termWidth: 360, files: true, terminal: true, focus: false, sidebarSection: 'files'};
 const sidebarSections = {files: 'sidebar-files-pane', sessions: 'sessions', skills: 'skills', git: 'git-pane'};
 if (document.getElementById('sidebar-tunnels')) sidebarSections.tunnels = 'tunnels';
@@ -41,10 +42,11 @@ function applyLayout() {
   const width = app.clientWidth - railWidth;
   const focus = layoutPrefs.focus;
   let files = !focus && layoutPrefs.files && width >= 1060;
-  let terminal = layoutPrefs.terminal && width >= 820;
+  let terminal = layoutPrefs.terminal && width >= 820 && !phoneView.matches;
   let fw = files ? Math.min(layoutPrefs.filesWidth, Math.max(200, width * .25), terminal ? width - 786 : Infinity) : 0;
   const tw = terminal ? Math.max(300, Math.min(termWidth, width - fw - 486)) : 0;
-  if (width >= 1060) panelDrawer = null;
+  if (width >= 1060 || (terminal && panelDrawer === 'terminal')) panelDrawer = null;
+  app.classList.toggle('phone-layout', phoneView.matches);
   app.style.gridTemplateColumns = `${railWidth}px ${fw}px minmax(0, 1fr) ${terminal ? 6 : 0}px ${tw}px`;
   app.classList.toggle('files-hidden', !files);
   app.classList.toggle('terminal-hidden', !terminal);
@@ -80,7 +82,7 @@ function applyLayout() {
 }
 function togglePanel(name) {
   const element = document.getElementById(name === 'files' ? 'files' : 'agent-pane');
-  const small = document.getElementById('app').clientWidth - sidebarRailWidth() < (name === 'files' ? 1060 : 820);
+  const small = phoneView.matches || document.getElementById('app').clientWidth - sidebarRailWidth() < (name === 'files' ? 1060 : 820);
   if (small) panelDrawer = panelDrawer === name ? null : name;
   else {
     const visible = !element.inert;
@@ -170,5 +172,19 @@ document.getElementById('sidebar-rail').addEventListener('keydown', event => {
   buttons[next].focus();
 });
 new ResizeObserver(applyLayout).observe(document.getElementById('app'));
+// The on-screen keyboard can shrink or pan just the visual viewport on iOS.
+function syncPhoneViewport() {
+  const view = window.visualViewport;
+  const app = document.getElementById('app');
+  const fit = phoneView.matches && view && Math.abs(view.scale - 1) < .02;
+  app.style.setProperty('--phone-height', fit ? view.height + 'px' : '100dvh');
+  app.style.setProperty('--phone-top', fit ? view.offsetTop + 'px' : '0px');
+  app.classList.toggle('short-viewport', !!fit && view.height < 260);
+  if (phoneView.matches) scheduleTerminalFit();
+}
+window.visualViewport?.addEventListener('resize', syncPhoneViewport);
+window.visualViewport?.addEventListener('scroll', syncPhoneViewport);
+phoneView.addEventListener('change', () => { syncPhoneViewport(); applyLayout(); });
+syncPhoneViewport();
 document.addEventListener('appearance-change', scheduleTerminalFit);
 applyLayout();

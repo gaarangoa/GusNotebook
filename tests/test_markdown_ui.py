@@ -220,6 +220,92 @@ echo "$HOME"
         page.evaluate("path => switchTab(path)", str(document))
         print("PASS: .md/.markdown render math safely and preserve TeX through edit/save/reload", flush=True)
 
+        # Edit the rendered document without switching to Source. The same
+        # words occur in a URL, in two paragraphs and in an unrelated fence.
+        direct = docs / 'Inline.markdown'
+        initial = r'''[reference]: https://example.com/Repeated
+
+# Original title
+
+Repeated
+
+Repeated
+
+Edit **bold** and _italic_ beside [the link](guide%20notes.markdown#results) and $x_i$.
+
+Literal \* and A &amp; B
+
+> Keep this quote
+> and this continuation.
+
+- Parent
+  - Nested
+- [x] Complete
+
+| Name | Value |
+| --- | --- |
+| A | 42 |
+
+~~~python
+print("Repeated")
+~~~
+
+<div contenteditable="true">Literal HTML</div>
+'''
+        direct.write_text(initial)
+        page.evaluate('path => openFile(path)', str(direct))
+        expect(source).to_be_hidden()
+        expect(preview.locator('.markdown-content')).to_have_attribute('contenteditable', 'true')
+        expect(preview.locator('h1')).to_be_editable()
+        assert not preview.get_by_text('Literal HTML', exact=True).evaluate('el => el.isContentEditable')
+        preview.locator('h1').fill('New title')
+        preview.locator('p').filter(has_text='Repeated').nth(1).fill('Updated second paragraph')
+        preview.locator('strong').evaluate("""node => {
+            node.parentElement.focus(); getSelection().selectAllChildren(node);
+        }""")
+        page.keyboard.insert_text('stronger')
+        preview.locator('p').filter(has_text='Literal *').evaluate("""node => {
+            node.focus(); getSelection().collapse(node.firstChild, node.firstChild.length);
+        }""")
+        page.keyboard.insert_text(' revised')
+        preview.locator('li li').fill('Nested change')
+        preview.locator('li input + span').fill('Done')
+        preview.locator('td').last.fill('43')
+        preview.locator('pre code').fill('print(43)')
+        preview.locator('blockquote p').fill('New quote\ncontinued.')
+        expected = (initial.replace('Original title', 'New title')
+                    .replace('Repeated\n\nEdit', 'Updated second paragraph\n\nEdit')
+                    .replace('**bold**', '**stronger**').replace('Nested', 'Nested change')
+                    .replace('A &amp; B', 'A &amp; B revised')
+                    .replace('Complete', 'Done').replace('42', '43').replace('print("Repeated")', 'print(43)')
+                    .replace('Keep this quote\n> and this continuation.', 'New quote\n> continued.'))
+        expect(page.locator('#text-status')).to_have_text('unsaved')
+        assert source.input_value() == expected, source.input_value()
+        assert direct.read_text() == initial
+        page.evaluate('path => switchTab(path)', notebook)
+        page.evaluate('path => switchTab(path)', str(direct))
+        expect(preview.locator('strong')).to_have_text('stronger')
+        expect(preview.locator('pre code')).to_have_text('print(43)')
+        expect(preview.locator('annotation')).to_have_text('x_i')
+        preview.get_by_label('New paragraph').fill('## More **results**')
+        preview.get_by_label('New paragraph').press('Escape')
+        expect(preview.locator('h2 strong')).to_have_text('results')
+        preview.locator('h1').press('ControlOrMeta+s')
+        expect(page.locator('#text-status')).to_have_text('saved')
+        assert direct.read_text() == expected + '\n## More **results**'
+        empty = docs / 'Blank.md'
+        empty.write_text('')
+        page.set_viewport_size({'width': 390, 'height': 844})
+        page.evaluate('path => openFile(path)', str(empty))
+        preview.get_by_label('New paragraph').fill('# Mobile heading\n\nMobile text')
+        page.locator('#text-save').click()
+        expect(preview.locator('h1')).to_have_text('Mobile heading')
+        expect(page.locator('#text-status')).to_have_text('saved')
+        assert empty.read_text() == '# Mobile heading\n\nMobile text'
+        page.set_viewport_size({'width': 1440, 'height': 960})
+        page.evaluate('path => switchTab(path)', str(document))
+        print('PASS: in-place editing, preserved Markdown, draft switching, keyboard save and empty mobile preview', flush=True)
+
         for theme in ("light", "dark"):
             page.evaluate("theme => AppAppearance.update({theme, fontSize: 10})", theme)
             expect(preview).to_have_css("font-size", "16px")

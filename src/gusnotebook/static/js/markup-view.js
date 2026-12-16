@@ -14,8 +14,13 @@ function syncMarkupViewControls() {
   const t = activeTab();
   const markup = isMarkupTab(t);
   document.getElementById('html-view-controls').hidden = !markup;
-  const zoom = markup ? t.markupZoom || 1 : 1;
   const preview = document.getElementById('html-preview');
+  // A fixed-size slide can be wider than the phone. Keep it fitted when
+  // rotating the screen until the user deliberately changes the zoom.
+  if (markup && t.markupFitMode === 'phone' && t.markupCanvasSize && preview.clientWidth) {
+    t.markupZoom = Math.min(1, preview.clientWidth / t.markupCanvasSize.width);
+  }
+  const zoom = markup ? t.markupZoom || 1 : 1;
   const viewport = document.getElementById('html-view-viewport');
   const stage = document.getElementById('html-view-stage');
   const frame = document.getElementById('html-preview-frame');
@@ -28,6 +33,7 @@ function syncMarkupViewControls() {
   const width = (markup && t.markupCanvasSize?.width) || Math.max(1, preview.clientWidth);
   const height = (markup && t.markupCanvasSize?.height) || Math.max(1, preview.clientHeight);
   preview.style.setProperty('--markup-zoom', zoom);
+  window.SelectionComments?.layout();
   frame.style.width = width + 'px'; frame.style.height = height + 'px';
   stage.style.width = width * zoom + 'px'; stage.style.height = height * zoom + 'px';
   if (switched) {
@@ -53,6 +59,7 @@ function setMarkupZoom(value) {
   const center = {x: (viewRect.left + viewport.clientWidth / 2 - before.left) / previous,
     y: (viewRect.top + viewport.clientHeight / 2 - before.top) / previous};
   t.markupFitRequest = null;
+  t.markupFitMode = null;
   t.markupZoom = Math.max(MARKUP_ZOOM_STEPS[0], Math.min(MARKUP_ZOOM_STEPS.at(-1), value));
   syncMarkupViewControls();
   const after = stage.getBoundingClientRect();
@@ -97,6 +104,14 @@ function acceptMarkupViewSize(t, data) {
       !Number.isFinite(data.width) || data.width <= 0 ||
       !Number.isFinite(data.height) || data.height <= 0) return;
   const preview = document.getElementById('html-preview');
+  if (t.markupFitMode === 'phone') {
+    t.markupFitRequest = null;
+    if (data.width > preview.clientWidth + 2) {
+      t.markupCanvasSize = {width: data.width, height: data.height};
+      syncMarkupViewControls();
+    }
+    return;
+  }
   t.markupCanvasSize = {width: Math.max(preview.clientWidth, data.width),
     height: Math.max(preview.clientHeight, data.height)};
   const widthScale = Math.max(1, preview.clientWidth - 24) / t.markupCanvasSize.width;

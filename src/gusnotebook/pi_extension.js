@@ -32,6 +32,13 @@ export default function (pi) {
     if (process.stdout.isTTY) process.stdout.write('\x1b]777;gusnotebook;pi-ready\x07');
   });
 
+  // Retries and queued prompts can follow agent_end. Wait for the final idle event.
+  pi.on('agent_settled', () => {
+    const child = execFile('/bin/sh', [process.env.GUSNB_PI_HOOK, 'finish'], {timeout: 3000}, () => {});
+    child.stdin.on('error', () => {});
+    child.stdin.end('{}');
+  });
+
   pi.on('before_agent_start', async (event, ctx) => {
     if (event.messageType !== 'user') return;
     const context = await notebookContext({

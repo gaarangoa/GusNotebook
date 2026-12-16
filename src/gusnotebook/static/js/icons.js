@@ -11,6 +11,7 @@ const ICON_PATHS = {
   text: '<path d="M4 5h16M4 10h16M4 15h10M4 20h12"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 6-6 4 4 3-3 5 5"/>',
   terminal: '<path d="m5 6 6 6-6 6M13 18h6"/>',
+  comment: '<path d="M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-8l-6 4v-5a3 3 0 0 1-1-2V7a3 3 0 0 1 3-3Z"/><path d="M7 9h10M7 13h6"/>',
   pi: '<path d="M3 8q1-3 4-3h14M9 5c0 8-1 12-4 14M16 5v11a3 3 0 0 0 5 2"/>',
   agent: '<path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z"/>',
   environment: '<path d="m12 3 9 5v8l-9 5-9-5V8zM3 8l9 5 9-5M12 13v8"/>',

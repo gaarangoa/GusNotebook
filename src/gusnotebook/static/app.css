@@ -443,7 +443,14 @@ body {
 .markdown-content { max-width: var(--markdown-width); min-width: 0; margin: 0 auto; }
 .textpane.markdown:not(.markdown-source) #text-editor { display: none; }
 .textpane.markdown:not(.markdown-source) .markdown-preview { display: block; }
-.markdown-preview.md-rendered:empty::after { content: 'Empty Markdown file — choose Source to write.'; }
+.markdown-preview .markdown-content { outline: none; caret-color: var(--accent); }
+.markdown-preview .md-edit { cursor: text; min-height: 1lh; }
+.markdown-preview .md-edit:not(code) { white-space: pre-wrap; }
+.markdown-preview .md-append { margin-top: var(--markdown-paragraph-gap); }
+.markdown-preview .md-empty:empty:only-child::before {
+  content: 'Start writing Markdown…'; color: var(--muted); pointer-events: none;
+}
+.markdown-preview pre .md-edit { display: block; min-width: max-content; }
 .markdown-preview img { max-width: 100%; height: auto; }
 .markdown-preview a { color: var(--accent); text-decoration: underline; }
 .markdown-preview input[type="checkbox"] { width: auto; margin-right: 4px; }
@@ -1495,6 +1502,7 @@ button.tb.primary:hover { background: var(--accent-soft); }
 #ask-back { z-index: 90; }
 /* The name prompt: one field, so it's narrower than the settings modal. */
 .modal.ask { width: 420px; max-width: 92vw; }
+.modal.ask #ask-title, .modal.ask .ask-hint { overflow-wrap: anywhere; }
 .modal.ask .mbody { padding: 14px 16px 12px; }
 .modal.ask input {
   width: 100%;
@@ -1875,8 +1883,8 @@ button.tb.primary:hover { background: var(--accent-soft); }
 .history-group pre { padding: 12px; background: var(--surface); overflow: auto; max-height: 400px; font-size: var(--ui-size); }
 .cell-history-trigger { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; font: inherit; text-align: left; color: inherit; background: transparent; border: 0; cursor: pointer; }
 .cell-history-trigger:hover { color: var(--accent); }
-.cell-history-trigger .pt { overflow-wrap: anywhere; }
-.cell-history-count { color: var(--muted); font-weight: 400; margin-left: auto; flex: 0 0 auto; }
+.cell-history-trigger .pt, .cell-history-count { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cell-history-count { color: var(--muted); font-weight: 400; margin-left: auto; flex: 0 0 auto; max-width: 45%; }
 .ai-prompt .re { border: 0; background: transparent; }
 .cell-history-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0; line-height: 1.6; }
 .cell-history-help { color: var(--muted); margin: 8px 0 12px; line-height: 1.6; }
@@ -1885,7 +1893,7 @@ button.tb.primary:hover { background: var(--accent-soft); }
 #cell-history-note-form { padding-bottom: 16px; border-bottom: 1px solid var(--border); }
 #cell-history-error { color: var(--red); margin-top: 12px; }
 .history-file-link { font: inherit; padding: 0; border: 0; color: var(--accent); background: none; text-decoration: underline; cursor: pointer; overflow-wrap: anywhere; text-align: left; }
-@media (max-width: 760px) { .cell-history-count { flex-shrink: 1; }.history-heading { flex-wrap: wrap; gap: 4px; } }
+@media (max-width: 760px) { .history-heading { flex-wrap: wrap; gap: 4px; } }
 
 .environment-modal { width: 760px; }
 .environment-tabs { display: flex; gap: 4px; padding: 8px 16px 0; border-bottom: 1px solid var(--border); }
@@ -2234,3 +2242,119 @@ button:disabled { opacity: .55; cursor: default; }
 .agent-history-message { padding: 12px 0; border-bottom: 1px solid var(--border); }
 .agent-history-message pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; font: inherit; color: var(--text); }
 #agent-history-error { color: var(--red); }
+
+/* Phone drawers keep the active screen and the keyboard controls in one view. */
+.terminal-input { display: none; }
+.phone-layout .hint, .phone-layout .textpane.markup .html-live { display: none; }
+.phone-layout .app-header { min-height: 42px; }
+.phone-layout .header-tools .icon-button { width: 36px; height: 38px; }
+.phone-layout #toggle-terminal { top: 2px; right: 3px; }
+.phone-layout.terminal-drawer #toggle-terminal { top: calc(var(--phone-top, 0px) + 2px); }
+.phone-layout.terminal-hidden .header-tools { padding-right: 36px; }
+.phone-layout .sidebar-button { min-height: 40px; }
+.phone-layout .file-row { min-height: 40px; }
+.phone-layout .textpane .thead { flex-wrap: nowrap; overflow-x: auto; padding: 3px 6px; }
+.phone-layout .textpane .thead > * { flex-shrink: 0; white-space: nowrap; }
+.phone-layout .textpane.markup #text-lang { display: none; }
+.phone-layout .textpane.markup .html-view-controls { flex: 1 1 auto; min-width: 0; overflow-x: auto; }
+.phone-layout .html-view-controls button { flex-shrink: 0; }
+.phone-layout .textpane.markup #text-status { max-width: 24%; overflow: hidden; text-overflow: ellipsis; }
+.phone-layout .textpane.markup .thead .grow { display: none; }
+.phone-layout .save-shortcut { display: none; }
+.phone-layout .textpane .thead .files-btn { min-height: 36px; }
+.phone-layout.terminal-drawer .right {
+  top: var(--phone-top, 0px); bottom: auto; height: var(--phone-height, 100dvh);
+  width: min(620px, calc(100vw - var(--rail-width)));
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.phone-layout .right .bar { min-height: 42px; padding: 3px 40px 3px 4px; gap: 2px; flex-wrap: nowrap; }
+.phone-layout .right .bar > * { min-height: 36px; flex-shrink: 0; }
+.phone-layout .right .bar .term-btn { padding: 4px 6px; }
+.phone-layout .right .bar .agent-select { min-width: 0; flex-shrink: 1; font-size: 16px; }
+.phone-layout .tterm { min-height: 36px; padding-left: 8px; }
+.phone-layout .tterm .tx { display: grid; place-items: center; width: 30px; height: 32px; }
+.phone-layout .term-host { inset: 6px 5px 4px; }
+.phone-layout .term-context { padding-bottom: 4px; margin-bottom: 4px; }
+.phone-layout .terminal-input { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; flex: 0 0 auto; margin-top: 4px; }
+.terminal-keys, .terminal-compose, .terminal-connection:not([hidden]) {
+  display: flex; align-items: center; gap: 4px;
+}
+.terminal-input button, .terminal-input textarea {
+  border: 1px solid var(--border); color: var(--text); background: var(--surface); border-radius: 8px;
+}
+.terminal-input button { min-height: 36px; font: 500 13px/1 system-ui; padding: 0 8px; }
+.terminal-input button:active { background: var(--accent-soft); }
+.terminal-input button:disabled { opacity: .52; }
+.terminal-keys button { flex: 1 0 auto; padding: 0 4px; }
+.terminal-keys button:is([data-key=up],[data-key=down]) { font-size: 18px; }
+.terminal-input textarea {
+  flex: 1; width: 0; min-width: 0; resize: none; min-height: 44px; max-height: min(110px, 22dvh);
+  padding: 10px; background: var(--panel); font: 16px/22px system-ui; color: var(--text);
+}
+.terminal-input textarea:focus { outline: 1px solid var(--accent); outline-offset: -1px; }
+.terminal-input [type=submit] {
+  min-height: 44px; padding: 0 14px; color: var(--panel); font-size: 15px;
+  font-weight: 600; background: var(--accent); border-color: var(--accent);
+}
+.terminal-connection { justify-content: space-between; padding-left: 4px; color: var(--muted); }
+.phone-layout.short-viewport .right .bar, .phone-layout.short-viewport .term-context,
+.phone-layout.short-viewport .terminal-keys { display: none; }
+.phone-layout.short-viewport .term-tabs { padding-right: 42px; }
+.phone-layout.short-viewport .terminal-draft { max-height: 44px; }
+@media (max-width: 430px) {
+  .phone-layout .right .bar .term-btn:not(#agent-history-button) .icon { display: none; }
+}
+@media (max-height: 420px) {
+  .phone-layout .term-context { display: none; }
+  .phone-layout .tterm, .phone-layout .tterm .tx { min-height: 28px; height: 28px; }
+}
+
+/* Selection comments live outside both the editable document and the terminal. */
+#selection-comment {
+  position: fixed; z-index: 32; max-width: calc(100vw - 16px);
+  font-size: max(13px, var(--ui-size)); color: var(--text);
+}
+#comment-open, #comment-form {
+  box-shadow: var(--shadow), 0 3px 12px #0001; border: 1px solid var(--border);
+  background: var(--panel); border-radius: 10px;
+}
+#comment-open { padding: 7px 11px; color: var(--accent); gap: 6px; font-weight: 600; }
+#comment-open:hover { background: var(--accent-soft); border-color: var(--accent-border); }
+#comment-form { width: min(330px, calc(100vw - 16px)); padding: 10px; }
+#comment-quote, #comment-agent { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; color: var(--muted); }
+#comment-quote { border-left: 3px solid var(--accent-border); padding: 2px 6px; margin: 0 0 8px; }
+#comment-message {
+  width: 100%; display: block; resize: vertical; min-height: 56px; max-height: 36dvh;
+  padding: 8px; background: var(--surface); color: var(--text); border: 1px solid var(--border);
+  border-radius: 6px; font: inherit; line-height: 1.45;
+}
+#comment-message:focus { outline: 2px solid var(--accent-border); outline-offset: -1px; }
+#comment-error { color: var(--red); margin-top: 8px; overflow-wrap: anywhere; }
+.comment-actions { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
+#comment-agent { flex: 1; font-size: max(12px, var(--ui-size)); }
+#comment-send { gap: 4px; }
+#comment-marks { position: fixed; inset: 0; pointer-events: none; z-index: 24; }
+.comment-glow {
+  position: absolute; border-radius: 4px; outline: 1px solid #9083d9; outline-offset: 2px;
+  box-shadow: 0 0 3px #9076ff38;
+  animation: comment-breathe 1.8s ease-in-out infinite alternate;
+}
+@keyframes comment-breathe {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.comment-finished { opacity: 0; transition: opacity .35s ease-out; }
+.comment-finished .comment-glow { animation-play-state: paused; }
+@media (min-resolution: 2dppx) { .comment-glow { outline-width: .5px; } }
+@media (prefers-reduced-motion: reduce) { .comment-glow { animation: none; } }
+.comment-dismiss {
+  position: absolute; pointer-events: auto; cursor: pointer; border-radius: 50%;
+  width: 18px; height: 18px; display: grid; place-items: center; color: var(--text);
+  border: 1px solid #8e72ff99; background: var(--panel); padding: 0;
+}
+.comment-dismiss .icon { width: 12px; height: 12px; }
+@media (max-width: 760px), (pointer: coarse) {
+  #comment-message { font-size: 16px; }
+  #selection-comment button { min-height: 38px; }
+  .comment-dismiss { width: 24px; height: 24px; }
+}

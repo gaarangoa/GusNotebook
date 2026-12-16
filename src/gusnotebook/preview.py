@@ -43,14 +43,19 @@ def _svg_envelope(source):
     return source[:start], source[start:end], source[end:]
 
 
-def _runtime_tag(config):
+def _runtime_tag(config, portable=None):
+    src = "/.gusnotebook/editor.js"
+    if portable:
+        from .portable_preview import data_url
+        src = data_url(portable._runtime, "text/javascript")
+        config["toolsUrl"] = data_url(portable._tools, "text/javascript")
     payload = html.escape(json.dumps(config, separators=(",", ":")), quote=True)
     return (f'<script data-gusnotebook-runtime="bridge" '
             f'data-config="{payload}" '
-            f'src="/.gusnotebook/editor.js"></script>')
+            f'src="{src}"></script>')
 
 
-def _editable_document(source, language, nonce, parent_origin):
+def _editable_document(source, language, nonce, parent_origin, portable=None):
     """Return a browser response with the transient editing bridge injected."""
     config = {
         "channel": "gusnotebook-markup-editor",
@@ -63,13 +68,13 @@ def _editable_document(source, language, nonce, parent_origin):
     if language == "svg":
         prefix, body, suffix = _svg_envelope(source)
         config.update(svgPrefix=prefix, svgSuffix=suffix)
-        return ("<!doctype html><html><head>" + _runtime_tag(config) +
+        return ("<!doctype html><html><head>" + _runtime_tag(config, portable) +
                 "<style data-gusnotebook-runtime=\"style\">"
                 "html,body{margin:0;min-height:100%;}"
                 "svg{display:block;max-width:100%;}</style></head><body>" +
                 body + "</body></html>")
 
-    tag = _runtime_tag(config)
+    tag = _runtime_tag(config, portable)
     match = _HEAD.search(source)
     if match:
         return source[:match.end()] + tag + source[match.end():]
@@ -120,7 +125,9 @@ class PreviewServer:
         self._render_serial = 0
         self._asset_generation = 1
         self._observed = {self.path: disk_version(self.path)}
-        self._runtime = (paths.static_dir() / "markup-runtime.js").read_bytes()
+        # The isolated frame and notebook use identical text range geometry.
+        self._runtime = (b"(() => {\n" + (paths.static_dir() / "js/comment-ranges.js").read_bytes()
+                         + (paths.static_dir() / "markup-runtime.js").read_bytes() + b"\n})();")
         self._tools = (paths.static_dir() / "markup-tools.js").read_bytes()
 
         self._httpd = _Server((bind_host, 0), _Handler)
@@ -148,9 +155,16 @@ class PreviewServer:
         hostname = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
         return f"http://{hostname}:{self.port}"
 
-    def render(self, source, nonce, parent_origin, host=None):
+    def render(self, source, nonce, parent_origin, host=None, *, portable=False):
         """Set the transient browser buffer and return a cache-busted URL."""
         with self._lock:
+            if portable:
+                # The phone may only have access to the app's one forwarded port.
+                # No capability URL, new public route or change to another editor's buffer.
+                from .portable_preview import PortablePreview
+                document = PortablePreview(self, source).document
+                return {"document": _editable_document(document, self._language, nonce, parent_origin, self),
+                        "origin": self.origin_for(host), "preview_version": self.version()}
             self._source = source
             self._nonce = nonce
             self._parent_origin = parent_origin or "*"

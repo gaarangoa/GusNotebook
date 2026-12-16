@@ -76,7 +76,17 @@ def main():
                 page.click('#sidebar-skills')
                 with page.expect_response(lambda r: '/api/sessions/' in r.url and r.request.method == 'POST'):
                     page.get_by_role('checkbox', name='d3-visualization').uncheck()
-            page.evaluate("n => sendPromptToAgent('Review ' + n).then(() => true)", number)
+                page.evaluate("""() => {
+                    const view = cmViews.get(cells[0].id);
+                    view.focus();
+                    view.dispatch({selection:{anchor:0, head:12}});
+                }""")
+                page.click('#comment-open')
+                page.fill('#comment-message', 'Review 2')
+                page.click('#comment-send')
+                expect(page.locator('.comment-glow')).to_be_visible()
+            else:
+                page.evaluate("sendPromptToAgent('Review 1').then(() => true)")
             expect(page.locator('#terminal-stack')).to_contain_text(f'Local answer {number}', timeout=12000)
             body = server.prompts[-1]
             assert body['model'] == 'qwen:7b'
@@ -84,6 +94,11 @@ def main():
             assert 'Use metric units.' in system and 'measurements = [5, 8]' in system
             assert ('d3-visualization' in system) == (number == 1)
             assert 'html-slide-deck' in system
+            if number == 2:
+                assert 'GusNotebook selection' in json.dumps(body['messages'])
+                # No cell changes. Pi's settled hook must clear the mark before
+                # the compatibility timeout for terminals without hooks.
+                expect(page.locator('.comment-glow')).to_have_count(0, timeout=4000)
         row, = page.evaluate("api('/api/agent-sessions?provider=pi').then(r => r.sessions)")
         assert row['title'] == 'Review 1' and row['running']
         page.evaluate("closeTerminal(terms[0].id)")

@@ -93,6 +93,11 @@ function renderCrumbs(path) {
   el.title = path;
 }
 
+async function openListedFile(path) {
+  const opened = await openFile(path);
+  if (opened && panelDrawer === 'files') closePanelDrawer();
+}
+
 function renderFileList(entries) {
   const list = document.getElementById('file-list');
   if (!entries.length) {
@@ -105,7 +110,7 @@ function renderFileList(entries) {
       if (e.kind === 'file') cls.push('dim');
       const action = e.kind === 'dir'
         ? 'browse(this.dataset.path)'
-        : 'openFile(this.dataset.path)';
+        : 'openListedFile(this.dataset.path)';
       return `<div class="${cls.join(' ')}" data-path="${escapeAttr(e.path)}" onclick="${action}"
         oncontextmenu="fileCtxEntry(event,this.dataset.path,'${e.kind}')"
         draggable="true"

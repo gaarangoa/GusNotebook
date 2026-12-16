@@ -424,6 +424,8 @@ function mountEditor(id) {
     CM.keymap.of([...CM.historyKeymap, ...CM.defaultKeymap]),
     CM.EditorView.updateListener.of((u) => {
       if (u.focusChanged && u.view.hasFocus) selectCell(id);
+      if (u.selectionSet && u.view.hasFocus) window.SelectionComments?.scan();
+      if (u.docChanged || u.geometryChanged || u.viewportChanged) window.SelectionComments?.layout();
       if (!u.docChanged) return;
       queueSave(id);
       refreshCodeFoldForEdit(id, u.view.state.doc.toString());

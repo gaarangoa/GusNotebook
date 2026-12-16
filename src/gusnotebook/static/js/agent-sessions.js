@@ -77,10 +77,26 @@ window.AgentHistory = (() => {
 
   async function resume(row) {
     if (busy || workspace !== currentSession) return;
+    const destination = workspace;
     setBusy(true);
     error('');
     try {
-      const t = await openTerminal(row.cwd, row.provider, null, row.id);
+      let t;
+      try {
+        t = await openTerminal(row.cwd, row.provider, null, row.id);
+      } catch (err) {
+        if (errCode(err) !== 'conversation_open_elsewhere') throw err;
+        const conflict = JSON.parse(err);
+        if (!isOpen() || currentSession !== destination) return;
+        const title = row.title.length > 60 ? row.title.slice(0, 59) + '…' : row.title;
+        const confirmed = await askConfirm(
+          'Resume in “' + conflict.destination_name + '”?',
+          '“' + title + '” is open in “' + conflict.source_name + '”. Resuming here closes its ' +
+          providerName(row) + ' terminal and stops any work running in it. Other terminals stay open.',
+          'Close and resume here');
+        if (!confirmed || !isOpen() || currentSession !== destination) return;
+        t = await openTerminal(row.cwd, row.provider, null, row.id, conflict.replace_terminal);
+      }
       if (t) { close(); focusTerm(t.id); }
     } catch (err) {
       error('Cannot resume: ' + errText(err));

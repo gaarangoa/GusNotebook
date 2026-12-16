@@ -90,6 +90,23 @@ exit 1
         self.assertEqual(stable.read_text(), temporary.read_text())
         self.assertIn('hookSpecificOutput', stable.read_text())
 
+    def test_stop_hooks_share_the_launch_script_and_do_not_inject_context(self):
+        with patch.object(terminals, 'nb_command', return_value=shlex.quote(str(self.cli))):
+            settings, script = terminals.session_settings_file()
+        self.addCleanup(Path(settings).unlink, missing_ok=True)
+        self.addCleanup(Path(script).unlink, missing_ok=True)
+        hooks = json.loads(Path(settings).read_text())['hooks']
+        finish = hooks['Stop'][0]['hooks'][0]['command']
+        self.assertEqual(shlex.split(finish), [script, 'finish'])
+        with patch.object(terminals, 'focus_hook_file', return_value=script), \
+                patch.object(terminals, 'standing_instructions', return_value=''):
+            stop = next(arg for arg in terminals.codex_args() if arg.startswith('hooks.Stop='))
+        self.assertIn('command=' + json.dumps(finish), stop)
+        result = subprocess.run(shlex.split(finish), input='{"turn_id":"turn-1"}',
+                                text=True, env=self.env, capture_output=True, timeout=5)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, '', ''))
+        self.assertFalse((self.root / 'payload.json').exists())
+
     def test_new_and_resumed_agents_use_no_approval_launch_mode(self):
         session = '00000000-0000-4000-8000-000000000001'
         with patch.object(terminals.shutil, 'which', return_value='/bin/agent'), \

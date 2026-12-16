@@ -47,12 +47,31 @@ document.addEventListener('click', (e) => {
 // ---------- Visual HTML / SVG editor ----------
 
 const MARKUP_EDITOR_CHANNEL = 'gusnotebook-markup-editor';
+function markupTarget(t) {
+  // An opaque sandbox has no addressable target origin. Incoming messages
+  // must match the frame, its null origin and the per-render nonce below.
+  return t.portablePreview ? '*' : t.previewOrigin;
+}
+
+function currentMarkupFrame(t, frame) {
+  if (!t.previewUrl) return false;
+  return t.portablePreview ? frame.dataset.previewNonce === t.previewNonce :
+    !frame.hasAttribute('srcdoc') && frame.src === t.previewUrl;
+}
+
+function syncMarkupAvailability(t) {
+  const readOnly = !!t?.previewOnly;
+  document.getElementById('text-save').disabled = readOnly;
+  document.getElementById('html-insert-card').disabled = readOnly;
+  if (readOnly) document.getElementById('text-status').textContent = 'Preview only · restart server to edit';
+}
+
 function markupCommand(command, extra = {}) {
   const t = activeTab();
   if (!isMarkupTab(t) || !t.previewOrigin || !t.previewNonce) return;
   document.getElementById('html-preview-frame').contentWindow?.postMessage({
     channel: MARKUP_EDITOR_CHANNEL, nonce: t.previewNonce, command, ...extra,
-  }, t.previewOrigin);
+  }, markupTarget(t));
 }
 
 function syncMarkupAppearance() {
@@ -78,7 +97,6 @@ async function uploadMarkupImages(t, files) {
   const data = await response.json();
   return data.uploaded.map((file, index) => ({url:encodeURIComponent(file.name), name:files[index].name || 'Pasted image'}));
 }
-let markupPreviewSerial = 0;
 let markupFocusTimer = null;
 let reportedMarkupPath = null;
 let markupDiskPollBusy = false;
@@ -113,7 +131,7 @@ function setMarkupSelectionBadge(selected) {
     : 'edit directly · select a region for the agent';
 }
 
-function publishMarkupFocus(t, selection) {
+function publishMarkupFocus(t, selection, region) {
   clearTimeout(markupFocusTimer);
   reportedMarkupPath = selection ? t.path : null;
   setMarkupSelectionBadge(!!selection);
@@ -121,7 +139,9 @@ function publishMarkupFocus(t, selection) {
     api('/api/markup-focus', {method: 'POST',
       body: JSON.stringify({path: t.path, source: t.text || '',
                             disk_version: t.diskVersion,
-                            selection: selection})}).catch(err => {
+                            selection: selection})}).then(result => {
+      if (region) region.selectionId = result.selection_id;
+    }).catch(err => {
       if (errCode(err) === 'external_change') markTextExternalConflict(t);
     });
   }, 80);
@@ -141,19 +161,35 @@ async function renderMarkupEditor() {
   const t = activeTab();
   if (!isMarkupTab(t)) return;
   clearMarkupFocus();
-  t.previewNonce = `${Date.now()}-${++markupPreviewSerial}`;
+  t.previewNonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
   const nonce = t.previewNonce;
   const frame = document.getElementById('html-preview-frame');
+  // HTTPS proxies forward the app port only. An HTTP iframe is mixed content.
+  const portable = phoneView.matches || location.protocol === 'https:' || !!t.portablePreview;
   try {
     const data = await api('/api/preview', {method: 'POST', body: JSON.stringify({
       path: t.path, source: t.text || '', nonce: nonce,
-      parent_origin: window.location.origin,
+      parent_origin: window.location.origin, portable,
     })});
     if (active !== t.path || t.previewNonce !== nonce) return;
     t.previewOrigin = data.origin;
-    t.previewUrl = data.url;
     t.previewVersion = data.preview_version;
-    frame.src = data.url;
+    // Static files can update while an older server is still running. Allow
+    // viewing self-contained pages immediately without risking a partial save.
+    t.portablePreview = portable;
+    t.previewOnly = portable && typeof data.document !== 'string';
+    syncMarkupAvailability(t);
+    t.previewUrl = t.portablePreview ? 'about:srcdoc' : data.url;
+    frame.dataset.previewNonce = nonce;
+    if (t.portablePreview) {
+      frame.setAttribute('sandbox', 'allow-scripts');
+      frame.removeAttribute('src');
+      frame.srcdoc = t.previewOnly ? t.text : data.document;
+    } else {
+      frame.removeAttribute('srcdoc');
+      frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-modals');
+      frame.src = data.url;
+    }
   } catch (err) {
     if (active === t.path) {
       document.getElementById('text-status').textContent = 'preview failed';
@@ -184,13 +220,13 @@ function requestMarkupViewState(t) {
   rememberMarkupCanvas(t);
   if (!isMarkupTab(t) || !t.previewNonce || !t.previewOrigin) return;
   const frame = document.getElementById('html-preview-frame');
-  if (!frame || !frame.contentWindow || frame.src !== (t.previewUrl || '')) return;
+  if (!frame || !frame.contentWindow || !currentMarkupFrame(t, frame)) return;
   try {
     frame.contentWindow.postMessage({
       channel: MARKUP_EDITOR_CHANNEL,
       nonce: t.previewNonce,
       command: 'report-view',
-    }, t.previewOrigin);
+    }, markupTarget(t));
   } catch (err) {}
 }
 
@@ -198,24 +234,40 @@ window.addEventListener('message', event => {
   const frame = document.getElementById('html-preview-frame');
   const data = event.data || {};
   const t = tabs.find(item => isMarkupTab(item) && item.previewNonce === data.nonce);
-  if (!t || event.origin !== t.previewOrigin ||
+  if (!t || event.origin !== (t.portablePreview ? 'null' : t.previewOrigin) ||
       data.channel !== MARKUP_EDITOR_CHANNEL || data.nonce !== t.previewNonce) return;
   // A final coalesced snapshot can arrive while its iframe is being replaced
   // during a tab switch. Its unguessable nonce and private preview origin still
   // identify the old tab; the active iframe additionally gets a source check.
-  if (active === t.path && frame && event.source !== frame.contentWindow) return;
+  if ((t.portablePreview || active === t.path) && event.source !== frame?.contentWindow) return;
+  if (t.portablePreview && data.kind === 'chart-data' && typeof data.relative === 'string' && event.ports[0]) {
+    // Return data only to the requesting document, even if the frame navigates.
+    const port = event.ports[0];
+    api('/api/preview-data', {method: 'POST', body: JSON.stringify({path: t.path, relative: data.relative})})
+      .then(result => port.postMessage(result), () => port.postMessage({error: true}))
+      .finally(() => port.close());
+    return;
+  }
   if (data.kind === 'view-state') {
     if (data.view && typeof data.view.y === 'number') t.markupView = data.view;
     return;
   }
   if (data.kind === 'ready') {
     syncMarkupAppearance();
-    if (active === t.path) syncMarkupViewControls();
+    if (active === t.path) {
+      window.SelectionComments?.watchMarkup();
+      syncMarkupViewControls();
+      if (phoneView.matches && !t.markupZoom) {
+        t.markupFitMode = 'phone';
+        t.markupFitRequest = ++markupFitSerial;
+        markupCommand('measure-view', {request: t.markupFitRequest});
+      }
+    }
     if (active === t.path && t.markupView && frame) {
       event.source.postMessage({
         channel: MARKUP_EDITOR_CHANNEL, nonce: t.previewNonce,
         command: 'restore-view', view: t.markupView,
-      }, t.previewOrigin);
+      }, markupTarget(t));
     }
     return;
   }
@@ -253,11 +305,11 @@ window.addEventListener('message', event => {
     const reply = {channel:MARKUP_EDITOR_CHANNEL, nonce:t.previewNonce,
       command:'images-uploaded', id:data.id};
     uploadMarkupImages(t, data.files).then(images => {
-      event.source.postMessage({...reply, images}, event.origin);
+      event.source.postMessage({...reply, images}, markupTarget(t));
       if (fileState.path) browse(fileState.path);
     }).catch(error => {
       flash('Image paste failed: ' + errText(error));
-      event.source.postMessage({...reply, error:errText(error)}, event.origin);
+      event.source.postMessage({...reply, error:errText(error)}, markupTarget(t));
     });
     return;
   }
@@ -265,11 +317,19 @@ window.addEventListener('message', event => {
     markMarkupDirty(t);
     return;
   }
+  if (data.kind === 'comment-layout' || data.kind === 'comment-hide') {
+    if (active === t.path) window.SelectionComments?.markup(t, data);
+    return;
+  }
   if (data.kind === 'selection') {
-    if (data.selection && typeof data.selection.document === 'string') {
+    // Selecting text alone mustn't replace authored source with serialized DOM.
+    if (data.changed !== false && data.selection && typeof data.selection.document === 'string') {
       acceptMarkupEdit(t, data.selection.document);
     }
-    if (active === t.path) publishMarkupFocus(t, data.selection || null);
+    if (active === t.path) {
+      publishMarkupFocus(t, data.selection || null, data.region);
+      window.SelectionComments?.markup(t, data);
+    }
     return;
   }
   if (typeof data.text === 'string') acceptMarkupEdit(t, data.text);
@@ -411,6 +471,7 @@ function showPdf(t, reload = false) {
 
 /** Show whichever pane the active tab needs, and fill it. */
 function showActive() {
+  window.SelectionComments?.sync();
   window.ProjectWorkspace?.sync();
   const t = activeTab();
   const kind = t ? t.kind : 'none';
@@ -457,8 +518,9 @@ function showActive() {
       ? 'changed on disk · reload' : (t.dirty ? 'unsaved' : 'saved');
     if (isMarkupTab(t)) {
       const frame = document.getElementById('html-preview-frame');
-      if (!t.previewUrl || frame.src !== t.previewUrl) renderMarkupEditor();
+      if (!t.previewNonce || !currentMarkupFrame(t, frame)) renderMarkupEditor();
     }
+    syncMarkupAvailability(t);
   } else if (kind === 'image') {
     document.getElementById('imgview').src = BASE + t.url;
   } else if (kind === 'pdf') {
@@ -748,7 +810,7 @@ async function persistText(t, text) {
       if (isMarkupTab(t)) {
         document.getElementById('html-preview-frame').contentWindow.postMessage(
           {channel: MARKUP_EDITOR_CHANNEL, nonce: t.previewNonce, command: 'saved'},
-          t.previewOrigin || '*');
+          markupTarget(t) || '*');
       }
     } else if (active === t.path) {
       st.textContent = 'unsaved';
@@ -775,7 +837,7 @@ async function persistText(t, text) {
 
 function saveText() {
   const t = activeTab();
-  if (!t || t.kind !== 'text') return;
+  if (!t || t.kind !== 'text' || t.previewOnly) return;
   if (!isMarkupTab(t)) {
     return persistText(t, document.getElementById('text-editor').value);
   }
@@ -796,7 +858,7 @@ function saveText() {
   try {
     frame.contentWindow.postMessage(
       {channel: MARKUP_EDITOR_CHANNEL, nonce: t.previewNonce, command: 'save'},
-      t.previewOrigin || '*');
+      markupTarget(t) || '*');
   } catch (err) {
     clearTimeout(t.markupSaveTimer);
     t.markupSaveTimer = null;
@@ -2065,6 +2127,27 @@ function cellHtml(c) {
   return notebookCellHtml(c);
 }
 
+// Only shorten the caption. History and "Ask again" use the saved prompt.
+function cellPromptCaption(prompt) {
+  let text = String(prompt).trim().replace(/\s+/g, ' ');
+  // visAgentPrompt wraps the user's description in instructions for the terminal.
+  if (text.startsWith('Turn this GusNotebook Vis request ')) {
+    const description = text.split('User visualization request: ')[1];
+    if (description) text = description.split(' Write one compact Python cell')[0];
+  }
+  const end = text.search(/[.!?](?= )|[。！？]/);
+  const first = end < 0 ? text : text.slice(0, end + 1);
+  const limit = 72;
+  const chars = Array.from(first.slice(0, limit * 2));
+  if (first === text && chars.length <= limit) return text;
+  let caption = first;
+  if (chars.length >= limit) {
+    const space = chars.lastIndexOf(' ', limit - 1);
+    caption = chars.slice(0, space > 0 ? space : limit - 1).join('');
+  }
+  return caption.replace(/[.。…]+$/, '') + '…';
+}
+
 function notebookCellHtml(c) {
   const isMd = c.cell_type === 'markdown';
   const isCode = c.cell_type === 'code';
@@ -2150,9 +2233,9 @@ function notebookCellHtml(c) {
   }
   const historySummary = `<span class="cell-history-count" data-cell-history-summary="${escapeAttr(c.id)}">${escapeHtml(cellHistorySummaryText(c.history_summary))}</span>`;
   const promptStrip = (!isAi && c.prompt) ? `
-    <div class="ai-prompt" title="${escapeAttr(c.prompt)}">
-      <button class="cell-history-trigger" onclick="event.stopPropagation();openCellHistory('${c.id}')" aria-label="Open cell history">
-        <span class="tag">AI</span><span class="pt">${escapeHtml(c.prompt)}</span>${historySummary}</button>
+    <div class="ai-prompt">
+      <button class="cell-history-trigger" onclick="event.stopPropagation();openCellHistory('${c.id}')" title="Open cell history" aria-label="Open cell history">
+        <span class="tag">AI</span><span class="pt">${escapeHtml(cellPromptCaption(c.prompt))}</span>${historySummary}</button>
       <button class="re" onclick="event.stopPropagation();regenerate('${c.id}')"
             title="Ask again with the same prompt" aria-label="Ask again with the same prompt">${icon('refresh')}</button>
     </div>` : '';
@@ -2166,7 +2249,7 @@ function notebookCellHtml(c) {
     <button class="ai-prompt claude cell-history-trigger" title="Open cell history" aria-label="Open cell history"
             onclick="event.stopPropagation();openCellHistory('${c.id}')">
       <span class="tag">${icon('agent')}</span>
-      <span class="pt">${escapeHtml(c.claude_prompt)}</span>
+      <span class="pt">${escapeHtml(cellPromptCaption(c.claude_prompt))}</span>
       ${historySummary}
     </button>` : '';
 

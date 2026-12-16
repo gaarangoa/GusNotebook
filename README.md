@@ -23,6 +23,37 @@ find, preview, rename, resume, or delete saved Claude, Codex and Pi conversation
 The list opens on the current **Files** folder and includes all its subfolders.
 Choose **All sessions** to browse the whole machine. [Folder session history](docs/agent-sessions.md).
 
+## Comment on a selection
+
+Select text in Markdown, an HTML preview, a notebook cell or its output.
+Choose **Comment**, type your request and press **Enter** or **Send**.
+Use **Shift+Enter** for a new line and **Esc** to cancel. The box shows which
+agent will receive the comment. If no suitable agent is running, sending starts
+the provider selected in the terminal panel. Comments never go to a shell.
+
+The agent receives your request, the file path, the selected text and the cell
+ID when applicable. Selections over 12,000 characters are excerpted. A thin
+outline pulses around the selected passage or the entire notebook cell.
+After you send a comment, the outline fades when the agent finishes or the
+target changes. Click **×** in the margin to clear it sooner. Older terminals
+without completion hooks use a pause in terminal output as a fallback.
+
+## Phone browsers
+
+Open the same workspace link on your phone. Tap the terminal icon at the top
+right to open an agent or shell. Type in the message box and tap **Send**.
+Use the arrow keys and **Enter** for choices inside the terminal. Each open
+terminal keeps its own draft while you switch tabs. If the connection drops,
+tap **Reconnect** to reattach without resending the draft.
+
+Tap an HTML file in **Files** to view it. On phones and HTTPS connections,
+the preview uses the app connection and an isolated frame. Wide slides fit
+the screen automatically. Standalone reports work best. The preview can
+include local scripts, images and stylesheets up to 24 MiB total and supports
+relative CSV, TSV and JSON data requests up to 8 MiB each. Pages that need
+origin-specific storage or additional module imports may require a dedicated
+web server.
+
 ## Activity timeline
 
 Open **History** from the sidebar clock or choose **Activity timeline** in the
@@ -176,6 +207,17 @@ HTML documents (`.html` and `.htm`) have no file-size limit for opening, visual
 editing, previewing, or saving, so reports can include large embedded figures.
 PDFs also have no file-size cap and are served to the browser viewer with
 byte-range support, without loading them into a text editor.
+
+In a Markdown file, click or tap text in **Preview** to edit headings, paragraphs,
+lists, quotes, table cells, and fenced code. Move across paragraphs with the
+arrow keys, or hold **Shift** to extend a selection. **Enter** splits a paragraph.
+**Backspace** at the start or **Delete** at the end joins adjacent paragraphs.
+Table cells and code fences keep their own boundaries.
+
+Click below the last block to add a paragraph. Use **⌘/Ctrl+Z** to undo while
+editing and **Esc** to render newly typed Markdown. **Save** or **⌘/Ctrl+S**
+writes the same draft you see in **Source**. Use Source for raw HTML, formula
+syntax, and link or image destinations.
 
 Markdown files (`.md` and `.markdown`) render fenced `mermaid` blocks as diagrams.
 Diagrams follow the light/dark theme and include a **Diagram source** disclosure

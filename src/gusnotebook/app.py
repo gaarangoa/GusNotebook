@@ -13,6 +13,7 @@ import difflib
 import json
 import os
 import queue
+import re
 import sys
 import threading
 import time
@@ -1209,9 +1210,26 @@ def api_preview():
     try:
         server = previews.open(path)
         host = request.host
-        return jsonify(server.render(source, nonce, parent_origin, host))
+        return jsonify(server.render(source, nonce, parent_origin, host,
+                                     portable=body.get("portable") is True))
     except (OSError, UnicodeError) as e:
         return jsonify({"error": f"could not render preview: {e}"}), 400
+
+
+@routes.post("/api/preview-data")
+def api_preview_data():
+    """A sandboxed report can request local chart data without access to app credentials."""
+    from .portable_preview import chart_data
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict) or not all(isinstance(body.get(k), str) for k in ("path", "relative")):
+        return jsonify(error="A document and dataset URL are required"), 400
+    try:
+        server = previews.peek(files.normalize(body["path"]))
+        if not server:
+            return jsonify(error="Preview no longer open"), 404
+        return jsonify(chart_data(server, body["relative"]))
+    except (ValueError, OSError, RuntimeError) as exc:
+        return jsonify(error=str(exc)), 400
 
 
 @routes.route("/api/previews")
@@ -1577,17 +1595,31 @@ def api_set_prompt():
     running = terms.get(terminal)
     if running and running.workspace and running.workspace != session.id:
         return jsonify(error="Terminal belongs to another session"), 400
+    # Match a selection to the turn that actually accepted it. A terminal may
+    # still be finishing an earlier reply when the user submits a comment.
+    turn = body.get("turn_id")
+    turn = turn if isinstance(turn, str) else None
+    if body.get("finished") is True:
+        if running and running.kind in terminals.AGENT_KINDS:
+            bus.publish("agent_finished", session=session.id, terminal=terminal, turn=turn)
+        return jsonify(status="ok")
+    comment = re.search(r"\nGusNotebook selection · ([0-9a-f]{16}) · ", body.get("prompt", ""))
+    if comment and running and running.kind in terminals.AGENT_KINDS:
+        bus.publish("comment_started", session=session.id, terminal=terminal,
+                    turn=turn, comment=comment.group(1))
     if running:
         from .project_routes import sync_terminal_project
         sync_terminal_project(running, body.get("cwd"))
     native_id = body.get("session_id") or body.get("thread_id")
     from .agent_sessions import valid_id
     if running and running.kind in terminals.AGENT_KINDS and valid_id(native_id):
-        try:
-            runtime().agent_sessions.remember(running.kind, native_id, running.project)
+        # A resume in another workspace must check and close the same conversation.
+        with runtime().agent_sessions.lock:
             running.agent_session = native_id
-        except OSError:
-            current_app.logger.warning("Could not save agent session association")
+            try:
+                runtime().agent_sessions.remember(running.kind, native_id, running.project)
+            except OSError:
+                current_app.logger.warning("Could not save agent session association")
     context = {"actor": running.kind.title() if running else "Agent", "terminal": terminal,
                "session": session.id, "request_id": uuid.uuid4().hex,
                "preferences": getattr(running, "audit_preferences", agent_preferences(session)),
@@ -2259,18 +2291,43 @@ def new_terminal(body):
     cwd = body.get("cwd") or (cur.root if cur else None) or str(Path(doc_key()).parent)
     project_id = body.get("project")
     resume = body.get("resume")
+    replace = body.get("replace_terminal")
+    previous = None
+    if replace is not None and not resume:
+        return jsonify(error="Choose a saved conversation to resume."), 400
     instructions = cur.instructions if cur else None
     python = kernel_python(doc_key())
     try:
         if resume:
+            from .agent_session_routes import live_terminals
+            if request.headers.get("X-Session-Id", cur.id) != cur.id:
+                return jsonify(error="The destination workspace no longer exists."), 409
             saved = runtime().agent_sessions.find(cwd, body.get("kind"), resume)
             if not saved['available']:
                 raise ValueError(saved['provider'].title() + " CLI is not installed or is not on PATH")
-            for live in terms.list():
-                if live['alive'] and live['kind'] == saved['provider'] and live.get('agent_session') == resume:
-                    if live['workspace'] != cur.id:
-                        raise ValueError("This conversation is already open in another workspace session. Switch to that session to continue.")
+            matches = live_terminals(saved)
+            for live in matches:
+                if live['workspace'] == cur.id:
                     return jsonify(live)
+            if len(matches) > 1:
+                return jsonify(error="This conversation is open in multiple terminals. Close the extra terminals first."), 409
+            if matches:
+                previous = matches[0]
+                # Terminal IDs restart at t1. Only accept confirmation for this
+                # exact conversation, process instance and pair of workspaces.
+                expected = dict(instance=current_app.config["INSTANCE_ID"], terminal=previous["id"],
+                                source=previous["workspace"], destination=cur.id,
+                                provider=saved["provider"], conversation=resume)
+                if replace is None:
+                    owner = store.get(previous["workspace"])
+                    return jsonify(code="conversation_open_elsewhere",
+                                   error="This conversation is open in another workspace.",
+                                   source_name=owner.name if owner else previous["workspace"],
+                                   destination_name=cur.name, replace_terminal=expected), 409
+                if replace != expected:
+                    return jsonify(error="The open terminal changed. Try resuming again."), 409
+            elif replace is not None:
+                return jsonify(error="The original terminal is no longer open. Try resuming again."), 409
             cwd = saved['cwd']
         inferred = runtime().projects.for_directory(cwd)
         if not project_id:
@@ -2288,11 +2345,15 @@ def new_terminal(body):
                 instructions = (instructions or "") + "\n" + instructions_for(project).replace("`gusnb", "`" + terminals.nb_command())
             environment = project.get("environment") or {}
             python = environment.get("python") if environment.get("runner") == "uv" else None
-        s = terms.create(str(files.normalize(cwd)),
-                         command=terminals.command_for(
-                             body.get("kind"),
-                             instructions,
-                             restrictions_for(cur), **({"resume": resume} if resume else {})),
+        cwd = str(files.normalize(cwd))
+        # Check project, directory and CLI setup before interrupting any work.
+        if previous and not os.path.isdir(cwd):
+            raise ValueError(f"no such directory: {cwd}")
+        command = terminals.command_for(body.get("kind"), instructions, restrictions_for(cur),
+                                        **({"resume": resume} if resume else {}))
+        if previous:
+            remove_terminal(previous["id"])
+        s = terms.create(cwd, command=command,
                          label=body.get("label") or (saved['title'][:60] if resume else project["name"] if project_id else None),
                          python=python,
                          workspace=cur.id if cur else None, project=project_id)
@@ -2302,6 +2363,8 @@ def new_terminal(body):
         return jsonify({"error": str(e)}), 400
     store.add_terminal(s.id, cur.id if cur else None)
     s.agent_session = resume or None
+    if previous:
+        bus.publish("sessions_changed", session=cur.id)
     if resume:
         try:
             runtime().agent_sessions.remember(s.kind, resume, project_id)
@@ -2315,10 +2378,17 @@ def new_terminal(body):
     return jsonify(s.to_json())
 
 
+def remove_terminal(sid):
+    store.drop_terminal(sid)
+    closed = terms.close(sid)
+    if closed:
+        bus.publish("terminal_removed", terminal=sid)
+    return closed
+
+
 @routes.route("/api/terminals/<sid>", methods=["DELETE"])
 def api_close_terminal(sid):
-    store.drop_terminal(sid)
-    return jsonify({"status": "ok", "closed": terms.close(sid)})
+    return jsonify({"status": "ok", "closed": remove_terminal(sid)})
 
 
 @sock.route("/ws/<sid>", bp=routes)
