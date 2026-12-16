@@ -122,7 +122,7 @@ def main():
         expect(deck).to_be_checked()
         expect(page.locator('.skill-row input:not(:checked)')).to_have_count(0)
         context = prompt_context()
-        assert 'assets/deck.html' in context and 'window.d3' in context
+        assert 'html-slide-deck' in context and 'd3-visualization' in context
         page.get_by_role('button', name='Edit skill d3-visualization').click()
         expect(page.locator('#skill-scope option')).to_have_text(['Agents', 'Linked projects'])
         expect(page.locator('#skill-scope')).to_have_value('agents')
@@ -132,19 +132,19 @@ def main():
         with page.expect_response(skill_change):
             d3.uncheck()
         context = prompt_context()
-        assert 'assets/deck.html' in context and 'window.d3' not in context
+        assert 'html-slide-deck' in context and 'd3-visualization' not in context
         with page.expect_response(skill_change):
             d3.check()
         context = prompt_context()
-        assert 'assets/deck.html' in context and context.count('window.d3') == 1
+        assert 'html-slide-deck' in context and context.count('d3-visualization') == 1
         with page.expect_response(skill_change):
             deck.uncheck()
         context = prompt_context()
-        assert 'assets/deck.html' not in context and 'window.d3' in context
+        assert 'html-slide-deck' not in context and 'd3-visualization' in context
         with page.expect_response(skill_change):
             d3.uncheck()
         context = prompt_context()
-        assert 'assets/deck.html' not in context and 'window.d3' not in context
+        assert 'html-slide-deck' not in context and 'd3-visualization' not in context
         print('PASS: D3 and slide decks toggle independently in a running agent hook')
 
         page.locator('#skills').get_by_role('button', name='New skill', exact=True).click()

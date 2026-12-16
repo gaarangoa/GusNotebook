@@ -46,6 +46,8 @@ GusNotebook sets `NB_URL` in every terminal it opens.
 """
 
 import argparse
+from contextlib import redirect_stdout
+import io
 import json
 import os
 import pathlib
@@ -61,6 +63,14 @@ SESSION = os.environ.get("NB_SESSION", "")
 # Which notebook tab commands act on. Set from -n / $NB_NOTEBOOK; empty means
 # "whatever the app has open", which is what a single-notebook session wants.
 TARGET = os.environ.get("NB_NOTEBOOK", "")
+
+PREVIEW_CHARS = 512
+TOOL_CHARS = 8192
+
+
+def agent_cli():
+    # Pi also sets its provider configuration on already open terminals.
+    return bool(os.environ.get("GUSNB_AGENT") or os.environ.get("GUSNB_PI_CONFIG"))
 
 
 def target_path(value):
@@ -281,7 +291,19 @@ def cmd_prompt_context(args):
         payload = {"finished": True, "turn_id": payload.get("turn_id"),
                    "answer": answer[:12001] if isinstance(answer, str) else None}
     response = call("/api/prompt", "POST", payload, timeout=2)
-    sys.stdout.write(response.get("skill_context", ""))
+    context = response.get("skill_context", "")
+    # Old servers may still return entire skill libraries to a newer CLI.
+    if len(context) > 4096:
+        context = "Use the selected skills in the GusNotebook Skills panel when relevant.\n"
+    sys.stdout.write(context)
+
+
+def cmd_skill(args):
+    query = urllib.parse.urlencode(dict(id=args.id or '', offset=args.offset))
+    page = call('/api/agent-skills?' + query)
+    print(page['text'] if args.id else ', '.join(page['skills']))
+    if page['next_offset'] is not None:
+        print(f"More available with --offset {page['next_offset']}")
 
 
 def cmd_here(args):
@@ -291,6 +313,20 @@ def cmd_here(args):
     the id it prints is worth pinning for the rest of a fix-and-rerun loop, since
     the user may click elsewhere while you work.
     """
+    if args.brief:
+        if args.source is not None or args.run or args.full:
+            sys.exit("--brief only previews a target.")
+        info = call("/api/here?brief=1", timeout=10)
+        if info.get("kind") == "markup":
+            label = f"Selection in {info['path']}"
+            text = info.get("selected_text") or info.get("selected_html") or ""
+        elif info.get("cell"):
+            label = f"{info['notebook']} cell {info['cell_id']}"
+            text = info["cell"].get("source") or ""
+        else:
+            return
+        print(label[:384], text[:PREVIEW_CHARS] + ('…' if len(text) > PREVIEW_CHARS else ''), sep='\n')
+        return
     info = call("/api/here", timeout=10)
     if info.get("kind") == "markup":
         if args.source is not None:
@@ -458,6 +494,7 @@ def cmd_tunnel(args):
 
 
 def cmd_project(args):
+    from .project_agent import catalog_page, instructions_for, prompt_hint, summary
     # A live terminal can create/open another project without restarting its
     # shell. Its server binding takes precedence over its original environment.
     project = args.project_id or (os.environ.get("NB_PROJECT") if not os.environ.get("NB_TERMINAL") else None)
@@ -468,21 +505,28 @@ def cmd_project(args):
     elif args.action == "open":
         result = call("/api/projects/" + urllib.parse.quote(args.id, safe="") + "/open", "POST", {})
     else:
+        linked = None
+        brief = args.action == 'context' and args.brief
         if not project:
-            project = call("/api/projects/context")["id"]
+            need_details = not brief and args.action in ('context', 'rules', 'sources')
+            linked = call("/api/projects/context" + ("" if need_details else "?brief=1"))
+            project = linked["id"]
         base = "/api/projects/" + urllib.parse.quote(project, safe="")
-        if args.action in {"context", "status"}:
-            result = call(base)
-            if args.action == "context":
-                # Normal projects use Git history, not the legacy run registry.
-                for key in ("events", "runs", "analyses", "tolerances"):
-                    result.pop(key, None)
-                if result.get("job"):
-                    result["job"] = {key: result["job"].get(key) for key in ("kind", "status", "error")}
-                from .project_agent import instructions_for
-                result["instructions"] = instructions_for(result)
+        if args.action in {"context", "rules", "sources"}:
+            result = linked or call(base)
+            if brief:
+                sys.stdout.write(prompt_hint(result))
+                return
+            if args.action == "rules":
+                print(instructions_for(result))
+                return
+            if args.action == 'sources':
+                result = project_page(result, 'sources', args)
             else:
-                result = {key: result.get(key) for key in ("id", "name", "job", "environment")}
+                result = summary(result)
+        elif args.action == "status":
+            result = call(base)
+            result = {key: result.get(key) for key in ("id", "name", "job", "environment")}
         elif args.action == "source":
             source = {"path": target_path(args.path or args.path_or_label)}
             if args.path:
@@ -490,6 +534,8 @@ def cmd_project(args):
             if args.description:
                 source['description'] = args.description
             result = call(base + "/sources", "POST", {"sources": [source]})
+            saved = [s for s in result['sources'] if s['path'] == source['path']]
+            result = catalog_page(saved, 'sources', '', 0, 1)
         elif args.action == 'inputs':
             query = {'offset': args.offset, 'limit': args.limit}
             if args.path:
@@ -499,8 +545,12 @@ def cmd_project(args):
             if args.file:
                 raw = sys.stdin.read() if args.file == '-' else pathlib.Path(args.file).read_text()
                 result = call(base + '/data', 'POST', json.loads(raw))
+                saved = result['processed_data'][-1]
+                if 'notebook_history_warning' in result:
+                    print(result['notebook_history_warning'], file=sys.stderr)
+                result = {'processed_data': [{k: saved[k] for k in ('path', 'producer', 'size')}]}
             else:
-                result = call(base + '/data')
+                result = project_page(call(base + '/data'), 'processed_data', args)
         elif args.action == "prepare":
             result = call(base + "/prepare", "POST", {})
         elif args.action == "report":
@@ -514,7 +564,18 @@ def cmd_project(args):
         elif args.action == "note":
             text = sys.stdin.read() if args.text == "-" else args.text
             result = call(base + "/notes", "POST", {"text": text})
-    print(json.dumps(result, indent=2, ensure_ascii=False))
+    if args.action in ('create', 'open'):
+        result = {**summary(result), 'instructions': prompt_hint(result).strip(),
+                  'skill_context': result.get('skill_context', '')[:768]}
+    print(json.dumps(result, indent=None if agent_cli() else 2, ensure_ascii=False))
+
+
+def project_page(project, key, args):
+    from .project_agent import catalog_page
+    try:
+        return catalog_page(project.get(key, []), key, args.query, args.offset, args.limit, args.details)
+    except ValueError as exc:
+        sys.exit(str(exc))
 
 
 def main():
@@ -523,6 +584,8 @@ def main():
         description="Drive GusNotebook's notebook pane from the terminal.")
     p.add_argument("-n", "--notebook", metavar="PATH",
                    help="which open notebook to act on (default: the first one)")
+    p.add_argument("--output-offset", type=int, default=0,
+                   help="start at this character in a long read-only result")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("list", help="show all cells and their outputs").set_defaults(fn=cmd_list)
@@ -562,6 +625,11 @@ def main():
     hook.add_argument("--finished", action="store_true", help="report the end of the agent turn")
     hook.set_defaults(fn=cmd_prompt_context)
 
+    skill = sub.add_parser("skill", help="list enabled skills or read one by ID")
+    skill.add_argument("id", nargs="?")
+    skill.add_argument("--offset", type=int, default=0)
+    skill.set_defaults(fn=cmd_skill)
+
     h = sub.add_parser(
         "here", help="the current cell or selected HTML/SVG region: read or replace")
     h.add_argument("source", nargs="?",
@@ -570,6 +638,7 @@ def main():
                    help="run a notebook cell (ignored for visual document selections)")
     h.add_argument("--full", action="store_true",
                    help="include the full current visual document as context")
+    h.add_argument("--brief", action="store_true", help="preview the target without outputs")
     h.set_defaults(fn=cmd_here)
 
     u = sub.add_parser("undo", help="put back the source a replace overwrote")
@@ -605,8 +674,11 @@ def main():
     project = sub.add_parser("project", help="drive the active report-first project from its terminal")
     project.add_argument("--project-id", help="override NB_PROJECT (normally supplied by the project terminal)")
     commands = project.add_subparsers(dest="action", required=True)
-    for name in ("list", "context", "status", "prepare"):
+    for name in ("list", "rules", "status", "prepare"):
         commands.add_parser(name).set_defaults(fn=cmd_project)
+    context = commands.add_parser("context", help="project paths and catalog counts")
+    context.add_argument("--brief", action="store_true", help="only the project name and access reminder")
+    context.set_defaults(fn=cmd_project)
     create = commands.add_parser("create", help="create and open a linked report and Jupyter notebook")
     create.add_argument("name")
     create.add_argument("location", help="existing parent folder")
@@ -627,6 +699,13 @@ def main():
     data = commands.add_parser('data', help='read the data catalog or record a processed dataset and its producing code')
     data.add_argument('--file', help='processed-data metadata JSON file, or - for stdin; paths are relative to the project')
     data.set_defaults(fn=cmd_project)
+    sources = commands.add_parser('sources', help='find registered, approved raw inputs')
+    sources.set_defaults(fn=cmd_project)
+    for catalog in (sources, data):
+        catalog.add_argument('--query', default='', help='filter by name, path or description')
+        catalog.add_argument('--details', action='store_true', help='inspect one matching record at a time')
+        catalog.add_argument('--offset', type=int, default=0)
+        catalog.add_argument('--limit', type=int, default=8)
     report = commands.add_parser("report", help="read or save HTML with an optimistic revision check")
     report.add_argument("--file", help='HTML file, or "-" for stdin')
     report.add_argument("--revision")
@@ -639,7 +718,32 @@ def main():
     if args.notebook:
         global TARGET
         TARGET = target_path(args.notebook)
-    args.fn(args)
+    readable = (args.cmd in ('list', 'tabs') or
+                (args.cmd == 'here' and args.source is None and not args.run) or
+                (args.cmd == 'project' and args.action in ('list', 'inputs', 'status', 'report', 'data', 'sources')
+                 and not getattr(args, 'file', None)))
+    if args.output_offset < 0 or (args.output_offset and not readable):
+        p.error("Use a nonnegative --output-offset with a read-only command.")
+    if not agent_cli() and not args.output_offset:
+        return args.fn(args)
+    # Bound what the agent sees, never the notebook, exported file or stored
+    # results. Keep long JSON tool responses parseable and identify excerpts.
+    with redirect_stdout(io.StringIO()) as stream:
+        args.fn(args)
+    text = stream.getvalue()
+    start, end = args.output_offset, args.output_offset + TOOL_CHARS
+    if not start and len(text) <= end:
+        sys.stdout.write(text)
+    elif args.cmd == 'project':
+        print(json.dumps(dict(excerpt=text[start:end], total_chars=len(text),
+                              next_output_offset=end if readable and end < len(text) else None),
+                         ensure_ascii=False))
+    else:
+        print(text[start:end])
+        if readable and end < len(text):
+            print(f"[Excerpt. Continue with gusnb --output-offset {end} before the command.]")
+        elif end < len(text):
+            print("[Output shortened. Inspect the saved result instead of repeating the action.]")
 
 
 if __name__ == "__main__":

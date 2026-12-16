@@ -48,9 +48,9 @@ PLUGIN_NAME = "notebook-skills"
 # Keep reusable code libraries outside of the instructions.
 MAX_BYTES = 64 * 1024
 
-# Allow a full-sized skill and its heading without letting a large library
-# crowd out the project and focused document in the prompt hook.
-MAX_CONTEXT_CHARS = MAX_BYTES + 4096
+# Inline AI cannot fetch skill bodies. Interactive agents get a small index.
+MAX_CONTEXT_CHARS = 8192
+MAX_AGENT_CHARS = 768
 
 FRONT = re.compile(r"^---\s*\n(.*?)\n---\s*\n?(.*)$", re.S)
 # ```python / ```py, or a bare fence: a snippet is Python here either way.
@@ -265,34 +265,38 @@ def inline_context(enabled):
     return context
 
 
-def prompt_context(enabled, *, scopes=AGENT_SCOPES, compact=False):
-    """Read only the selected skills, in selection order, for this turn."""
+def prompt_context(enabled, *, scopes=AGENT_SCOPES):
+    """Send selected IDs, keeping only short user rules inline."""
     selected = _selected(enabled, scopes)
     if not selected:
         return ""
-    start = ("GusNotebook skills enabled for this prompt. Apply only the skills "
-             "relevant to the user's request and respect the current project rules.\n")
-    end = "\nEnd of selected GusNotebook skills.\n\n"
-    # Reserve a reference for every file before filling in complete bodies.
-    # A large early selection must not silently displace later skills.
-    parts = [f"\nRead the selected skill {s['id']} from {s['path']}\n" for s in selected]
-    if compact:
-        # Give small models enough information to load longer workflows on
-        # demand, leaving room for the user's notebook and tool responses.
-        parts = [f"\n{s['name']}: {s['description'][:160]} Read {s['path']} when relevant.\n"
-                 for s in selected]
-    limit = 4096 if compact else MAX_CONTEXT_CHARS
-    remaining = limit - len(start) - len(end) - sum(map(len, parts))
-    for i, skill in enumerate(selected):
-        block = f"\n## {skill['name']}\n"
-        if skill["description"]:
-            block += skill["description"] + "\n"
-        block += _agent_body(skill) + "\n"
-        extra = len(block) - len(parts[i])
-        if extra <= remaining and (not compact or len(block) <= 800):
-            parts[i] = block
-            remaining -= extra
-    return start + "".join(parts) + end
+    hint = "Use `gusnb skill ID` for relevant skills: "
+    names = ", ".join(s["id"] for s in selected)
+    if len(names) + len(hint) + 1 > MAX_AGENT_CHARS:
+        return "List enabled skills with `gusnb skill`. Load relevant ones with `gusnb skill ID`.\n"
+    text = hint + names + "\n"
+    for skill in selected:
+        rule = (skill["description"] + " " + skill["body"]).strip()
+        line = f"{skill['id']}: {rule}\n"
+        if rule and len(line) <= 160 and len(text) + len(line) <= MAX_AGENT_CHARS:
+            text += line
+    return text
+
+
+def agent_skill(enabled, scopes, sid, offset):
+    """List enabled skills or read a single one in limited pages."""
+    if not sid:
+        rows = _selected(enabled, scopes)
+        return dict(skills=[s["id"] for s in rows[offset:offset + 20]],
+                    next_offset=offset + 20 if len(rows) > offset + 20 else None)
+    if sid not in enabled:
+        raise ValueError("This skill is not enabled in this session.")
+    skill = get(sid)
+    if skill['scope'] not in scopes:
+        raise ValueError("This skill needs a linked project.")
+    text = (skill["description"] + "\n" + _agent_body(skill)).strip()
+    return dict(text=text[offset:offset + 4096],
+                next_offset=offset + 4096 if len(text) > offset + 4096 else None)
 
 
 def _compose(name, description, body, scope="agents"):

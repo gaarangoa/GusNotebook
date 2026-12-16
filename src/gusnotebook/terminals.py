@@ -347,19 +347,10 @@ def system_prompt_file(extra=None, restrictions=None):
 # added to the conversation as context, so "rewrite this paragraph" arrives
 # already knowing the exact protected range, with no /command to remember.
 #
-# Serialize all context as one hook response: project context can itself be
-# JSON, followed by plain-text cell content. Providers must not parse that mix
-# as the response envelope. Use the app's Python so the project needs no extras.
+# Keep one hook response and leave catalogs, full rules and outputs on demand.
 FOCUS_CONTEXT = (
-    "The current user target follows: either a notebook cell or an exact visual "
-    "selection in an HTML/SVG document. For a visual selection, use the document path "
-    "and surrounding context below, then edit that file directly with normal file "
-    "tools. Change only the marked region, preserve the rest of the file, and save it "
-    "on disk; GusNotebook watches the file and reloads the visual editor. Do not use "
-    "`{nb} here -` for a visual document. For a notebook cell, `{nb} here - --run` replaces "
-    "and runs it, with per-cell undo. If an empty cell is asking for code, write it "
-    "into the cell instead of only showing it in the terminal. `{nb} --help` lists "
-    "the rest."
+    "Current target (preview). Check `gusnb here` before editing. "
+    "Edit only the selected region in a file. For a notebook cell use `gusnb here -`."
 )
 
 FOCUS_HOOK = """#!/bin/sh
@@ -381,8 +372,8 @@ fi
 {nb} prompt-context 2>/dev/null
 # Project rules follow this terminal's working directory, including subfolders.
 # The selected browser document never changes the terminal's project.
-{nb} project context 2>/dev/null || :
-cell=$({nb} here 2>/dev/null) || exit 0
+{nb} project context --brief 2>/dev/null || :
+cell=$({nb} here --brief 2>/dev/null) || exit 0
 [ -n "$cell" ] || exit 0
 printf '%s\\n%s\\n' \
   {context} \
@@ -623,6 +614,8 @@ class Session:
         if self.workspace:
             extra_env["NB_SESSION"] = self.workspace
         is_shell = self.kind == "shell"
+        if self.kind in AGENT_KINDS:
+            extra_env["GUSNB_AGENT"] = self.kind
         if self.kind == "claude":
             extra_env.update(bedrock_env())
         elif self.kind == "pi":
@@ -651,6 +644,12 @@ class Session:
             command, self._shell_startup = shell_startup.prepare(command, activate_script, child_env, uv=uv)
         else:
             child_env.update(venv_env)
+        if self.kind in AGENT_KINDS:
+            # The app may be installed in a separate venv. Keep the workspace
+            # interpreter first, but make the on-demand commands discoverable.
+            app_bin = pathlib.Path(sys.executable).parent
+            if (app_bin / "gusnb").is_file() and str(app_bin) not in child_env["PATH"].split(os.pathsep):
+                child_env["PATH"] += os.pathsep + str(app_bin)
 
         try:
             pid, fd = pty.fork()

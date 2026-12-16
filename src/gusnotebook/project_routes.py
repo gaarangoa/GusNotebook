@@ -143,6 +143,9 @@ def context():
     linked = linked_project()
     if not linked:
         return jsonify(error="No analysis project in this terminal's directory. Enter a project folder, or use gusnb project create/open."), 404
+    if request.args.get('brief') == '1':
+        # Neither load nor serialize the project catalog on every message.
+        return jsonify(id=linked['id'], name=linked['name'], path=linked['path'])
     project = manager().use_git(linked['id'])
     for key in ("events", "runs", "analyses", "tolerances"):
         project.pop(key, None)

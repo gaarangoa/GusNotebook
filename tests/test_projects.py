@@ -454,7 +454,7 @@ class ProjectRouteTests(unittest.TestCase):
              patch("gusnotebook.cli.call", side_effect=[{"id": "current"}, {"id": "current"}]) as call, \
              patch("builtins.print"):
             cmd_project(SimpleNamespace(project_id=None, action="status"))
-        self.assertEqual(call.call_args_list[0].args, ("/api/projects/context",))
+        self.assertEqual(call.call_args_list[0].args, ("/api/projects/context?brief=1",))
         self.assertEqual(call.call_args_list[1].args, ("/api/projects/current",))
 
     def test_authentication_validation_and_prefix(self):
@@ -501,8 +501,8 @@ class ProjectRouteTests(unittest.TestCase):
                     self.assertEqual(response.status_code, 200, response.json)
                     self.assertEqual(create.call_args.args[0], made["path"])
                     self.assertEqual(create.call_args.kwargs["python"], environment["python"])
-                    self.assertIn("project context", command.call_args.args[1])
-                    self.assertIn("uv", command.call_args.args[1])
+                    self.assertNotIn("project context", command.call_args.args[1])
+                    self.assertNotIn("data/access.yaml", command.call_args.args[1])
                     with patch.object(runtime.terms, "get", return_value=session):
                         response = client.post("/api/prompt", json={"prompt": "Analyze this cohort"}, headers={"X-Terminal-Id": "test-agent"})
                     self.assertEqual(response.status_code, 200, response.json)

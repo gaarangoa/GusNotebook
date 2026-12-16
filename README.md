@@ -147,9 +147,11 @@ key is held in memory for that URL until GusNotebook stops.
 
 GusNotebook launches Pi in offline mode to skip background downloads. It
 loads only the notebook extension and four tools (`read`, `bash`, `edit` and
-`write`). Each request receives the current target, project rules and selected
-skills. To conserve context, Pi gets short skills inline and descriptions
-with file paths for longer skills. It can read those when relevant.
+`write`). Claude, Codex and Pi share a small prompt. GusNotebook adds a
+short list of enabled skills, a brief project reminder when linked, and up
+to 512 characters from the focused cell or selection. Cell outputs, source
+catalogs and detailed project rules stay out of the automatic prompt.
+Explicit workspace instructions still apply.
 
 ## Skills for agent prompts
 
@@ -183,8 +185,9 @@ selection. After upgrading, start a new agent to clear old startup instructions.
 
 Changes apply on the next prompt, even in an open agent terminal. Unchecking
 a skill stops future inclusion. Earlier messages stay in the conversation.
-For unusually large selections, GusNotebook gives the agent a file path for
-each skill that won't fit in the prompt.
+Short rules can appear inline. Agents use `gusnb skill` to list enabled
+skills and `gusnb skill ID` to load one when relevant. Long skills are
+paged with `--offset`.
 
 Click the **pencil** or press **F2** to edit or rename a skill. Click the
 **trash can** and confirm to delete its folder. Edits and deletions apply to
@@ -233,11 +236,11 @@ Python with uv, and keeps the Python analysis and plotting code visible
 in the notebook. Executed outputs are embedded into your HTML layout with
 notebook links. Git/GitHub track `code/` and its notebooks; `code/tests/`, data,
 environments and results are ignored. Projects use `code/`, `data/`, and `results/`.
-Project paths, approved inputs, environment information, provenance rules and Git
-exclusions apply automatically in registered project folders and subfolders.
+In a registered folder or subfolder, agents can look up paths with
+`gusnb project context` and read workflow requirements with `gusnb project rules`.
 Outside them, agents keep the normal notebook/HTML workflow. Approved data stays
 at its original path; registration creates no dataset copies. In **Files**, open `data/access.yaml` and list
-the files and directories you approve. Agents receive this policy and
+the files and directories you approve. Agents check `gusnb project inputs` and
 GusNotebook checks it when registering sources. Terminal and Python processes
 still retain their host permissions. Processed datasets
 live in `data/processed/`. Open `data/README.md` in **Files** to see the links

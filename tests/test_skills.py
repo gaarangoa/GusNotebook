@@ -55,8 +55,8 @@ class SkillPromptTests(unittest.TestCase):
         self.assertIn("d3-visualization", ids)
         self.assertIn("html-slide-deck", ids)
         self.assertEqual(set(self.store.get(self.sid).enabled_skills), ids)
-        self.assertIn("window.d3", self.prompt())
-        self.assertIn("assets/deck.html", self.prompt())
+        self.assertIn("d3-visualization", self.prompt())
+        self.assertIn("html-slide-deck", self.prompt())
         self.turn_off_all()
         self.assertEqual(self.prompt(), "")
         other = self.client.post("/api/sessions", json={"name": "Other"}).json
@@ -67,12 +67,12 @@ class SkillPromptTests(unittest.TestCase):
         self.start()
         self.assertEqual(self.store.get(first).enabled_skills, [])
         self.assertEqual(self.prompt(first), "")
-        self.assertNotIn("window.d3", self.prompt(other["id"]))
-        self.assertIn("assets/deck.html", self.prompt(other["id"]))
+        self.assertNotIn("d3-visualization", self.prompt(other["id"]))
+        self.assertIn("html-slide-deck", self.prompt(other["id"]))
         self.save("Shared", "Use exact units.")
         self.assertEqual(self.store.get(first).enabled_skills, ["shared"])
         self.assertIn("Use exact units.", self.prompt(other["id"]))
-        self.assertNotIn("window.d3", self.prompt(other["id"]))
+        self.assertNotIn("d3-visualization", self.prompt(other["id"]))
 
     def test_legacy_empty_defaults_migrate_once_and_custom_selections_survive(self):
         path = self.root / "old-sessions.json"
@@ -144,7 +144,7 @@ class SkillPromptTests(unittest.TestCase):
                                         json={"skill": {"id": "d3-visualization", "enabled": False}})
         self.assertEqual(response.status_code, 400)
         self.assertIn("Could not save", response.json["error"])
-        self.assertIn("window.d3", self.prompt())
+        self.assertIn("d3-visualization", self.prompt())
         self.assertIn("d3-visualization", sessions.SessionStore(self.store.path).get(self.sid).enabled_skills)
 
     def test_deck_template_follows_renames_and_deletion_only_removes_the_copy(self):
@@ -155,7 +155,9 @@ class SkillPromptTests(unittest.TestCase):
         asset = Path(entry["path"]).parent / "assets/deck.html"
         original = skills.BUNDLED_DIR / "html-slide-deck/assets/deck.html"
         self.assertEqual(asset.read_bytes(), original.read_bytes())
-        self.assertIn(str(asset), self.prompt())
+        self.assertIn("my-deck", self.prompt())
+        page = self.client.get('/api/agent-skills', query_string={'id': 'my-deck'})
+        self.assertIn(str(asset), page.json['text'])
         with self.app.app_context():
             args = skills.plugin_args()
             self.addCleanup(skills.release_plugin, args[1])
@@ -236,9 +238,17 @@ class SkillPromptTests(unittest.TestCase):
         self.select("first")
         self.select("second")
         result = self.prompt()
-        self.assertLessEqual(len(result), skills.MAX_CONTEXT_CHARS)
-        self.assertIn("a" * skills.MAX_BYTES, result)
-        self.assertIn(second["path"], result)
+        self.assertLessEqual(len(result), skills.MAX_AGENT_CHARS)
+        self.assertIn('first, second', result)
+        self.assertNotIn("a" * 100, result)
+        self.assertNotIn(second["path"], result)
+        page = self.client.get('/api/agent-skills?id=first').json
+        self.assertEqual(page['text'], 'a' * 4096)
+        self.assertEqual(page['next_offset'], 4096)
+        last = self.client.get('/api/agent-skills?id=first&offset=65530').json
+        self.assertEqual(last, {'text': 'aaaaaa', 'next_offset': None})
+        self.select('first', False)
+        self.assertEqual(self.client.get('/api/agent-skills?id=first').status_code, 400)
 
     def test_claude_slash_commands_cannot_auto_load_unchecked_skills(self):
         skill = self.save("Custom", "Custom instructions.", description="Charts: compare groups")

@@ -1,4 +1,6 @@
-"""Always-on rules for a linked project. Optional workflows live in bundled_skills."""
+"""Small reminders for automatic prompts, detailed project rules on demand."""
+
+import json
 
 from .project_layout import paths as layout_paths
 
@@ -26,9 +28,10 @@ NEVER create, edit, replace or expand this policy yourself, even to make an
 analysis work. Previously registered inputs and paths mentioned in chat are
 not permission to bypass it. Project code, notebooks, generated results and
 the uv environment remain available for work; they are not extra raw-data grants.
-Register each exact approved file path
+Find registered inputs with `gusnb project sources --query TERM` (use --offset
+for another page). Register each new approved file path
 with `gusnb project source PATH --description "contents and origin"`, then read that original path directly from
-context.sources[].path. Registration records a reference, not a dataset copy.
+the returned sources[].path. Registration records a reference, not a dataset copy.
 Reuse already registered paths. Do not copy, rename, hash the entire input,
 or create an ID-named dataset folder to make data part of a project. Files
 can remain outside the project. For large data, select needed columns and
@@ -90,3 +93,52 @@ def instructions_for(project):
             ', '.join('`' + path + '`' for path in tracked) + '.\n' +
             'Exclude tests in `' + paths['tests'] + '/` and reports in `' + paths['reports'] +
             '/`. Select the changed files; never stage the whole project root.\n')
+
+
+def prompt_hint(project):
+    """Never serialize the project or its catalogs into an automatic prompt."""
+    return (f"Project {json.dumps(project['name'], ensure_ascii=False)}. "
+            "Before project work read `gusnb project context` and `gusnb project rules`. "
+            "Use only raw inputs approved by `gusnb project inputs`. Never change data/access.yaml.\n")
+
+
+def summary(project):
+    """Explicit project lookup. Only include paths and counts, even as project state grows."""
+    result = {k: project[k] for k in ('id', 'name', 'path', 'notebook', 'report', 'layout_paths')
+              if k in project}
+    result['environment'] = {'python': (project.get('environment') or {}).get('python')}
+    result['data_access'] = {'status': project.get('data_access', {}).get('status')}
+    result['source_count'] = len(project.get('sources', []))
+    result['processed_count'] = len(project.get('processed_data', []))
+    notebooks = project.get('notebooks', {})
+    if len(json.dumps(notebooks)) <= 1024:
+        result['notebooks'] = notebooks
+    else:
+        result['notebook_count'] = len(notebooks)
+    result['lookup'] = 'gusnb project rules | inputs | sources [--query TERM] | data [--query TERM]'
+    return result
+
+
+def catalog_page(entries, key, query, offset, limit, details=False):
+    """Search only the server's already authorized references. Omit schemas and audit trails."""
+    if offset < 0 or not 1 <= limit <= 25:
+        raise ValueError('Use a nonnegative offset and a limit between 1 and 25.')
+    fields = ('id', 'path', 'storage', 'description', 'size', 'synthetic')
+    term = query.casefold()
+    matches = [entry for entry in entries if not term or any(
+        term in str(entry.get(k, '')).casefold() for k in ('id', 'path', 'description'))]
+    if details:
+        return {key: matches[offset:offset + 1], 'total': len(matches),
+                'next_offset': offset + 1 if offset + 1 < len(matches) else None}
+    page = []
+    size = 0
+    for entry in matches[offset:offset + limit]:
+        row = {k: entry[k] for k in fields if k in entry}
+        if len(row.get('description') or '') > 180:
+            row['description'] = row['description'][:179] + '…'
+        size += len(json.dumps(row, ensure_ascii=False))
+        if page and size > 4000:
+            break
+        page.append(row)
+    end = offset + len(page)
+    return {key: page, 'total': len(matches), 'next_offset': end if end < len(matches) else None}

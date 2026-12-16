@@ -97,13 +97,13 @@ class PiTests(unittest.TestCase):
         self.assertTrue(Path(command[command.index('--extension')+1]).is_file())
         with self.app.app_context():
             skills.save('Short rule', '', 'Show units in tables.')
-            full = skills.prompt_context(['d3-visualization', 'short-rule'])
+            full = skills.get('d3-visualization')['body']
         with patch.object(self.runtime.store.current(), 'enabled_skills', ['d3-visualization', 'short-rule']):
             result = self.client.post('/api/prompt', json=dict(prompt='Review', session_id=session_id),
                                       headers={'X-Terminal-Id': terminal.id})
         context = result.json['skill_context']
         self.assertIn('Show units in tables.', context)
-        self.assertIn('d3-visualization/SKILL.md', context)
+        self.assertIn('d3-visualization', context)
         self.assertLess(len(context), len(full))
         self.assertNotIn('html-slide-deck', context)
         self.runtime.terms.close(terminal.id)

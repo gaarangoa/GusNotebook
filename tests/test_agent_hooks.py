@@ -21,8 +21,8 @@ class AgentHookTests(unittest.TestCase):
         self.cli.write_text('''#!/bin/sh
 case "$1 $2" in
   "prompt-context ") cat > "$TEST_PAYLOAD_FILE"; printf '%s' "$TEST_SKILLS"; exit 0 ;;
-  "project context") printf '%s' "$TEST_PROJECT"; exit "${TEST_PROJECT_EXIT:-0}" ;;
-  "here ") printf '%s' "$TEST_CELL"; exit "${TEST_CELL_EXIT:-0}" ;;
+  "project context") [ "$3" = --brief ] || exit 1; printf '%s' "$TEST_PROJECT"; exit "${TEST_PROJECT_EXIT:-0}" ;;
+  "here --brief") printf '%s' "$TEST_CELL"; exit "${TEST_CELL_EXIT:-0}" ;;
 esac
 exit 1
 ''')
@@ -52,7 +52,7 @@ exit 1
         context = self.run_hook()
         self.assertIn(self.env['TEST_PROJECT'], context)
         self.assertIn(self.env['TEST_CELL'].strip(), context)
-        self.assertIn('The current user target follows', context)
+        self.assertIn('Current target (preview)', context)
 
     def test_ordinary_notebook_keeps_its_context(self):
         context = self.run_hook(TEST_PROJECT='', TEST_PROJECT_EXIT='1')
@@ -70,7 +70,7 @@ exit 1
     def test_project_context_survives_missing_focused_document(self):
         context = self.run_hook(TEST_CELL='', TEST_CELL_EXIT='1')
         self.assertIn('data/access.yaml', context)
-        self.assertNotIn('The current user target follows', context)
+        self.assertNotIn('Current target (preview)', context)
 
     def test_unavailable_context_does_not_fail_or_block_the_prompt(self):
         context = self.run_hook(TEST_PROJECT='', TEST_PROJECT_EXIT='1', TEST_CELL='', TEST_CELL_EXIT='1')

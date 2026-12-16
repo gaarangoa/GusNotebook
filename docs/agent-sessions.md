@@ -73,7 +73,7 @@ and operating-system permissions remain separate.
 GusNotebook records the native session ID and current project association when
 its prompt hook runs. On resume, the saved working directory determines project
 context, including for externally created conversations. Registered project
-folders and subfolders receive project instructions; choosing a project file
+folders and subfolders receive a project reminder. Choosing a project file
 in the browser does not change terminal context. Resumed conversations retain their prior
 messages and instructions. Use a fresh agent for a clean conversation.
 

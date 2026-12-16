@@ -412,7 +412,9 @@ class AgentSessionRouteTests(SessionFixture):
         self.assertEqual(linked['project'], project['id'])
         terminal = self.runtime.terms.get(linked['id'])
         self.assertEqual(terminal.command[-2:], ['--resume', sid])
-        self.assertIn('data/access.yaml', terminal.command[3])
+        self.assertNotIn('data/access.yaml', terminal.command[3])
+        self.assertEqual(self.client.get('/api/projects/context?brief=1', headers={
+            'X-Terminal-Id': terminal.id}).json['name'], 'linked')
         self.assertNotIn('html-slide-deck', terminal.command[3])
         new_id = str(uuid4())
         response = self.client.post('/api/prompt', json=dict(session_id=new_id), headers={'X-Terminal-Id':terminal.id})

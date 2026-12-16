@@ -1,6 +1,9 @@
 """Project instructions follow terminal folders, never unrelated browser tabs."""
 
 import json
+import io
+import os
+from contextlib import redirect_stdout
 from pathlib import Path
 import re
 import tempfile
@@ -9,11 +12,80 @@ import unittest
 from unittest.mock import patch
 
 from gusnotebook.app import create_app, close_app
-from gusnotebook import llm, terminals
+from gusnotebook import cli, llm, terminals
 from gusnotebook.project_agent import instructions_for
 
 
 class ProjectAgentTests(unittest.TestCase):
+    def run_cli(self, *args):
+        def request(url, *unused, **kwargs):
+            response = self.request_as(self.project_agent, url)
+            self.assertEqual(response.status_code, 200, response.json)
+            return response.json
+        with patch.object(cli, 'call', side_effect=request), patch('sys.argv', ['gusnb', *args]), \
+                patch.dict(os.environ, {'GUSNB_AGENT': 'pi', 'NB_TERMINAL': self.project_agent.id}), \
+                redirect_stdout(io.StringIO()) as output:
+            cli.main()
+        return output.getvalue()
+
+    def test_project_prompt_is_constant_with_745_sources_and_large_outputs(self):
+        project = self.runtime.projects.projects[self.first['id']]
+        first = self.run_cli('project', 'context', '--brief')
+        root = Path(self.first['path'])
+        folder = root / 'raw'
+        folder.mkdir()
+        policy = root / 'data/access.yaml'
+        policy.write_text('version: 1\nfiles: []\ndirectories: [' + json.dumps(str(folder)) + ']\n')
+        self.runtime.projects.use_git(project['id'])
+        project['sources'] = [dict(id=f'entry_{i}', path=str(folder / f'item_{i}.csv'),
+                                   schema=['PRIVATE_COLUMN'] * 100, description='private metadata',
+                                   storage='reference') for i in range(745)]
+        project['processed_data'] = [dict(path='processed.csv', transformation='private step' * 10000)]
+        with patch.object(self.runtime.projects, 'view', side_effect=AssertionError('full view requested')):
+            brief = self.run_cli('project', 'context', '--brief')
+        self.assertEqual(first, brief)
+        self.assertLess(len(brief), 300)
+        self.assertIn('gusnb project rules', brief)
+        self.assertIn('data/access.yaml', brief)
+        detail = self.run_cli('project', 'context')
+        self.assertEqual(json.loads(detail)['source_count'], 745)
+        self.assertLess(len(detail), 2048)
+        self.assertNotIn('private metadata', detail)
+        self.assertNotIn('private step', detail)
+        page = json.loads(self.run_cli('project', 'sources', '--offset', '2', '--limit', '3'))
+        self.assertEqual((page['total'], page['next_offset']), (745, 5))
+        self.assertEqual(page['sources'][0]['id'], 'entry_2')
+        match = self.run_cli('project', 'sources', '--query', 'ITEM_744')
+        self.assertIn('entry_744', match)
+        self.assertNotIn('PRIVATE_COLUMN', match)
+        detail = self.run_cli('project', 'sources', '--query', 'ITEM_744', '--details')
+        self.assertIn('PRIVATE_COLUMN', detail)
+        self.assertNotIn('entry_743', detail)
+        self.assertNotIn('private step', self.run_cli('project', 'data'))
+        self.assertIn('data/access.yaml', self.run_cli('project', 'rules'))
+        project['processed_data'] = []
+        policy.write_text('version: 1\nfiles: []\ndirectories: []\n')
+        self.assertEqual(json.loads(self.run_cli('project', 'sources'))['total'], 0)
+
+    def test_brief_target_does_not_include_large_outputs_and_full_lookup_is_paged(self):
+        path = self.first['notebook']
+        notebook = self.runtime.notebooks.get(path)
+        cell = notebook.to_json()['cells'][0]
+        _, raw = notebook.find(cell['id'])
+        raw['cell_type'] = 'code'
+        raw['source'] = 'print(1)\n' + 'x' * 1200
+        raw['outputs'] = [dict(output_type='stream', name='stdout', text='log text' * 12000)]
+        with patch('gusnotebook.app.get_focus', return_value=(path, cell['id'])):
+            preview = self.run_cli('here', '--brief')
+            self.assertLess(len(preview), 920)
+            self.assertIn('print(1)', preview)
+            self.assertNotIn('log text', preview)
+            page = self.run_cli('here')
+            self.assertIn('log text', page)
+            self.assertIn('--output-offset 8192', page)
+            self.assertLess(len(page), 8400)
+            self.assertNotIn('print(1)', self.run_cli('--output-offset', '8192', 'here'))
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -90,7 +162,7 @@ class ProjectAgentTests(unittest.TestCase):
                 self.assertEqual(create.call_args.args[0], cwd)
                 prompt = command.call_args.args[1]
                 self.assertIn('Keep my workspace preference.', prompt)
-                self.assertEqual('project context' in prompt, linked)
+                self.assertNotIn('project context', prompt)
                 self.assertNotIn('This terminal is working in an analysis project', prompt)
                 self.assertNotIn('Inputs button', prompt)
                 self.assertNotIn('html-slide-deck', prompt)
@@ -139,21 +211,22 @@ class ProjectAgentTests(unittest.TestCase):
         self.assertEqual(prompt(self.root), '')
         response = self.client.post('/api/projects/' + self.first['id'] + '/open', json={},
                                     headers={'X-Terminal-Id': self.ordinary.id})
-        self.assertIn('Notebook-backed reports', response.json['skill_context'])
+        self.assertIn('project-report', response.json['skill_context'])
         selected = prompt(self.first['path'])
-        self.assertIn('Version project work', selected)
-        self.assertIn('export-output CELL_ID', selected)
+        self.assertIn('project-git', selected)
+        self.assertIn('project-report', selected)
+        self.assertNotIn('export-output CELL_ID', selected)
         self.assertNotIn('project-notebooks', selected)
         self.assertNotIn('html-slide-deck', selected)
         self.assertNotIn('D3', selected)
         select('project-git', False)
         select('project-notebooks')
         selected = prompt(self.second['path'])
-        self.assertIn('Choose notebooks and modules by scientific purpose', selected)
-        self.assertNotIn('Version project work', selected)
+        self.assertIn('project-notebooks', selected)
+        self.assertNotIn('project-git', selected)
         self.assertEqual(prompt(self.root), '')
         select('html-slide-deck')
-        self.assertIn('assets/deck.html', prompt(self.root))
+        self.assertIn('html-slide-deck', prompt(self.root))
         self.assertNotIn('project-report', prompt(self.root))
 
     def test_nested_projects_take_precedence_and_prefix_siblings_do_not_match(self):

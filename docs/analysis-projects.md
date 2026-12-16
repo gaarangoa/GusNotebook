@@ -2,8 +2,8 @@
 
 Create or open a project with **+ → Project**. While browsing its folder,
 start a new chat with Claude, Codex, or Pi on the right. HTML and notebook
-tabs open in the center. The agent receives the project's approved input paths,
-environment, layout, provenance rules and Git exclusions automatically.
+tabs open in the center. The prompt identifies the project and reminds the
+agent to check input permissions. Detailed information is available on demand.
 The **project-report**, **html-slide-deck** and **d3-visualization** skills
 start enabled for notebook exports, presentation design and D3 charts.
 Uncheck any of them in **Skills** to turn them off for this session.
@@ -37,13 +37,13 @@ Registered project folders and their subfolders receive project rules.
 The closest project wins if projects are nested. Outside those folders,
 agents use the regular notebook/HTML workflow. Opening a file or changing browser
 tabs does not change a terminal's project or give it unrelated focused content.
-The prompt hook and `gusnb` commands refresh context when the terminal changes
-directory; the context includes the default notebook, available named notebooks,
-approved paths and uv interpreter.
+The prompt hook follows the terminal directory. Use `gusnb project context` for
+paths, the uv interpreter and catalog counts. Use `gusnb project rules` for
+the workflow, provenance requirements and Git exclusions.
 
 An existing terminal can explicitly join or switch projects with
 `gusnb project create NAME /parent/folder` or `gusnb project open PROJECT_ID`.
-The command selects that project and returns its instructions even when run
+The command selects that project and returns a summary even when run
 from a parent directory. This selection lasts until the terminal changes directory.
 Existing conversations retain earlier messages, but project instructions are
 scoped to the current context. Open a fresh conversation to discard old context entirely.
@@ -133,7 +133,7 @@ This skill applies only while the agent is in a linked project. Checking it
 leaves existing files in place.
 
 `gusnb project context` lists notebooks directly inside the project's notebook
-folder without reading their contents. Open any of these notebooks in **Files**.
+folder, showing a count for long lists. Open any of these notebooks in **Files**.
 `context.notebook` remains the default. Name the chosen target explicitly.
 
 ```bash
@@ -172,7 +172,7 @@ only that exact file. Wildcards and symlinks are unsupported. Keep `files: []` o
 `directories: []` when that list is empty. No data is copied or scanned when the
 policy is read.
 
-Agents receive the current policy with project context on each request. They
+Agents check the current policy with `gusnb project inputs` before using raw data. They
 must use only these raw inputs, must not change the YAML, and must ask you to
 update it when data is missing. Mentioning a path in chat or registering it with
 `project source` does not grant access. Project code, notebooks, the uv environment
@@ -200,6 +200,13 @@ approved a path. This feature does not provide filesystem isolation. Ordinary
 notebooks outside registered projects keep their existing behavior.
 
 ### Register and use data
+
+Search the approved source catalog with `gusnb project sources --query TERM`
+or the processed catalog with `gusnb project data --query TERM`. Both return
+up to eight summaries by default. Use `--offset` with the returned
+`next_offset` to continue, or add `--details` for one matching record.
+Long read-only results in agent terminals can be read in sections, for
+example with `gusnb --output-offset 8192 here`.
 
 ```bash
 gusnb project create "Cohort Study" /home/me/projects

@@ -1650,7 +1650,7 @@ def api_set_prompt():
         record_focused_history("request", context={**context, "prompt": body["prompt"]})
     scopes = skills_mod.SCOPES if getattr(running, "project", None) else skills_mod.AGENT_SCOPES
     return jsonify(status="ok", skill_context=skills_mod.prompt_context(
-        session.enabled_skills, scopes=scopes, compact=bool(running and running.kind == "pi")))
+        session.enabled_skills, scopes=scopes))
 
 
 @routes.get("/api/timeline")
@@ -1729,6 +1729,7 @@ def api_here():
 
     named = request.args.get("notebook")
     workspace = request_session_id()
+    brief = request.args.get("brief") == "1"
     visual, stale_path = ((None, None) if named
                           else get_markup_focus(workspace))
     if stale_path:
@@ -1746,6 +1747,9 @@ def api_here():
     if visual:
         if outside_project(visual['path']):
             return outside_selection()
+        if brief:
+            return jsonify(kind="markup", path=visual["path"],
+                           selected_text=(visual["text"] or visual["html"])[:513])
         before = visual["document"][max(0, visual["start"] - 2000):visual["start"]]
         after = visual["document"][visual["end"]:visual["end"] + 2000]
         return jsonify({
@@ -1768,6 +1772,10 @@ def api_here():
         return jsonify({"cell": None, "notebook": named and doc_key(),
                         "note": "no cell or visual region is selected in the browser"})
     nb = get_nb(key)
+    if brief:
+        _, cell = nb.find(cell_id)
+        return jsonify(notebook=key, cell_id=cell_id,
+                       cell={"source": cell.get("source", "")[:513]} if cell is not None else None)
     cell = nb.cell_json(cell_id)
     return jsonify({
         "cell": cell,
@@ -2369,16 +2377,13 @@ def new_terminal(body):
         if not project_id:
             project_id = inferred['id'] if inferred else None
         if project_id:
-            from .project_agent import instructions_for
             project = runtime().projects.view(project_id)
             if resume and not Path(cwd).is_relative_to(Path(project["path"])):
                 raise ValueError("Saved conversation is outside its linked project.")
             if not Path(cwd).resolve().is_relative_to(Path(project["path"]).resolve()):
                 cwd = project["path"]
-            # Pi receives live project rules via the prompt hook. Don't spend
-            # its smaller context window on a second copy at launch.
-            if body.get("kind") != "pi":
-                instructions = (instructions or "") + "\n" + instructions_for(project).replace("`gusnb", "`" + terminals.nb_command())
+            # All providers get a live project pointer from the shared hook.
+            # Launch-time rules go stale when the terminal changes directories.
             environment = project.get("environment") or {}
             python = environment.get("python") if environment.get("runner") == "uv" else None
         cwd = str(files.normalize(cwd))
@@ -2534,6 +2539,23 @@ def api_pi_models():
 
 
 # --- Skills: instructions for agents and optional notebook snippets ---
+
+@routes.get("/api/agent-skills")
+def api_agent_skills():
+    from .project_routes import linked_project
+    sid = request.headers.get("X-Session-Id")
+    session = store.get(sid) if sid else store.current()
+    if not session:
+        return jsonify(error="No such session"), 400
+    scopes = skills_mod.SCOPES if linked_project() else skills_mod.AGENT_SCOPES
+    try:
+        offset = int(request.args.get("offset", 0))
+        if offset < 0:
+            raise ValueError("Use a nonnegative offset.")
+        return jsonify(skills_mod.agent_skill(session.enabled_skills, scopes, request.args.get('id'), offset))
+    except (ValueError, OSError) as exc:
+        return jsonify(error=str(exc)), 400
+
 
 @routes.route("/api/skills")
 def api_skills():

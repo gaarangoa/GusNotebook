@@ -333,9 +333,11 @@ def main():
             output = json.loads(result.stdout)['hookSpecificOutput']
             assert output['hookEventName'] == 'UserPromptSubmit'
             assert 'html-slide-deck' in output['additionalContext']
-            assert 'D3 notebook figures' in output['additionalContext']
+            assert 'd3-visualization' in output['additionalContext']
+            assert len(output['additionalContext']) < 2200
             assert ('project-notebooks' in output['additionalContext']) == expected
-            assert ('Git paths relative' in output['additionalContext']) == expected
+            assert ('gusnb project rules' in output['additionalContext']) == expected
+            assert 'Git paths relative' not in output['additionalContext']
 
         # A request from an ordinary notebook is never pasted into another
         # project's selected agent. Keep the PTY write stubbed for this check.
