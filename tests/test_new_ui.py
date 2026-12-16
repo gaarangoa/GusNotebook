@@ -646,13 +646,13 @@ def main():
         pg.evaluate(f"focusTerm('{first}')")
         check("switching sessions works", pg.evaluate("activeTerm"), first)
 
-        # The header buttons follow Files, even when the active notebook lives
+        # New chats and terminals follow Files, even when the active notebook lives
         # elsewhere. That is the directory currently in view and therefore the
         # place where a newly launched agent or shell should start.
         pg.evaluate("switchTab(tabs.find(t => t.name === 'analysis.ipynb').path)")
         pg.wait_for_function("activeTab().name === 'analysis.ipynb'")
         go_to(pg, DEEP)
-        pg.get_by_role("button", name="New agent session in the directory shown in Files", exact=True).click()
+        pg.click("#new-chat")
         pg.wait_for_function("terms.length === 3", timeout=30000)
         check("new agent follows the Files directory", pg.evaluate("terms[2].cwd"),
               str(DEEP.resolve()))
@@ -666,11 +666,11 @@ def main():
         pg.wait_for_function("terms.length === 2", timeout=20000)
 
         check("agent provider picker offers all three CLIs",
-              pg.locator("#agent-kind option").all_text_contents(),
+              pg.locator("#agent-kind option:enabled").all_text_contents(),
               ["Claude", "Codex", "Pi"])
         if shutil.which("codex"):
             pg.select_option("#agent-kind", "codex")
-            pg.get_by_role("button", name="New agent session in the directory shown in Files", exact=True).click()
+            pg.click('#new-chat')
             pg.wait_for_function("terms.length === 3", timeout=30000)
             check("picker launches Codex", pg.evaluate("terms[2].kind"), "codex")
             check("Codex follows the Files directory", pg.evaluate("terms[2].cwd"),
@@ -679,7 +679,6 @@ def main():
                   "--no-alt-screen" in argv_of(pg.evaluate("terms[2].pid")), True)
             pg.evaluate("closeTerminal(terms[2].id)")
             pg.wait_for_function("terms.length === 2", timeout=20000)
-            pg.select_option("#agent-kind", "claude")
 
         print("\n-- sessions survive a page reload")
         ids = pg.evaluate("terms.map(t => t.id)")
@@ -988,19 +987,16 @@ def main():
         check("pane background is light", lum(pg.evaluate(
             "getComputedStyle(document.querySelector('.right')).backgroundColor")),
             lambda v: v > 200)
-        check("its bar is light too", lum(pg.evaluate(
-            "getComputedStyle(document.querySelector('.right .bar'))"
-            ".backgroundColor")), lambda v: v > 200)
-        check("text is dark on it", lum(pg.evaluate(
-            "getComputedStyle(document.querySelector('.right .bar .agent-select')).color")),
+        check("agent selector text is dark", lum(pg.evaluate(
+            "getComputedStyle(document.querySelector('.chat-controls .agent-name')).color")),
             lambda v: v < 140)
 
         print("\n-- a terminal is a shell, Claude is Claude")
         go_to(pg, FIX)
         pg.select_option('#agent-kind', 'claude')
-        for entry in ("Agent", "Terminal"):
-            pg.locator('#agent-pane .term-btn').filter(has_text=entry).click()
-            pg.wait_for_timeout(1500)
+        pg.click('#new-chat')
+        pg.wait_for_function("terms.length === 1")
+        pg.get_by_role("button", name="New terminal in the directory shown in Files", exact=True).click()
         pg.wait_for_function("terms.length >= 2", timeout=20000)
         sessions = get("/api/terminals")["terminals"]
         check("one of each kind", sorted(s["kind"] for s in sessions),

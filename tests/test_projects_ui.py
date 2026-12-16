@@ -262,7 +262,7 @@ def main():
                .locator('body')).to_contain_text('Cohort size: 4')
         page.locator('#project-report').click()
 
-        # One Agent button: directory membership supplies context automatically.
+        # New chats use the current directory, independent of the active tab.
         # Substitute real shell PTYs at the HTTP boundary: no model login/calls.
         launches = []
         def launch_as_shell(route):
@@ -275,7 +275,7 @@ def main():
         page.route('**/api/terminals*', launch_as_shell)
         page.evaluate('folder => browse(folder)', str(work))
         previous = page.evaluate('activeTerm')
-        page.evaluate('openSelectedAgent()')
+        page.click('#new-chat')
         page.wait_for_function('previous => activeTerm !== previous', arg=previous)
         ordinary_id = page.evaluate('activeTerm')
         assert 'project' not in launches[-1]
@@ -283,7 +283,8 @@ def main():
         page.evaluate('folder => browse(folder)', str(root/'code/notebooks'))
         for kind, label in [('claude','Claude'), ('codex','Codex')]:
             previous = page.evaluate('activeTerm')
-            page.evaluate('kind => { document.getElementById("agent-kind").value = kind; openSelectedAgent(); }', kind)
+            page.select_option('#agent-kind', kind)
+            page.click('#new-chat')
             page.wait_for_function('previous => activeTerm !== previous', arg=previous)
             assert launches[-1]['kind'] == kind and 'project' not in launches[-1]
             assert page.evaluate('findTerm(activeTerm).project') == pid

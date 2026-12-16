@@ -177,11 +177,11 @@ window.AgentHistory = (() => {
       el('preview-help').textContent = data.truncated
         ? 'Recent conversation excerpt. Resume loads the saved session in its agent. Tool output and images are omitted from this preview.'
         : 'Conversation text. Tool output and images are omitted from this preview.';
-      for (const message of data.messages) {
+      for (const message of AgentChat.conversation(data.messages, row.provider)) {
         const section = document.createElement('section');
         section.className = 'agent-history-message';
         const heading = document.createElement('strong');
-        heading.textContent = message.role === 'user' ? 'You' : providerName(row);
+        heading.textContent = message.role === 'user' ? 'You' : agentNames[message.kind] || providerName(row);
         const content = document.createElement('pre');
         content.textContent = message.text + (message.truncated ? '\n[… shortened for preview]' : '');
         section.append(heading, content);
@@ -217,6 +217,7 @@ window.AgentHistory = (() => {
       el('provider').value = selected;
       el('status').textContent = data.truncated ? 'Discovery limit reached. Some sessions may be omitted.' : '';
       for (const row of data.sessions) {
+        row.title = AgentChat.promptLabel(row.title);
         const item = document.createElement('div');
         item.className = 'agent-history-row';
         const view = document.createElement('button');

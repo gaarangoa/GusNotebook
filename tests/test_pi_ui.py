@@ -4,11 +4,15 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 from pathlib import Path
+import shutil
+import sys
+import tempfile
 import threading
 
 import nbformat
 from playwright.sync_api import expect, sync_playwright
 
+from test_terminal_clipboard_ui import RECEIVER
 from ui_server import authenticate_browser, launch_browser, rerun_isolated
 
 
@@ -44,7 +48,15 @@ class ModelServer(BaseHTTPRequestHandler):
 
 
 def main():
-    rerun_isolated(__file__)
+    if os.environ.get('GUSNOTEBOOK_ISOLATED_TEST') != '1':
+        with tempfile.TemporaryDirectory() as temp:
+            codex = Path(temp) / 'codex'
+            codex.write_text('#!' + sys.executable + '\n' + RECEIVER)
+            codex.chmod(0o755)
+            (Path(temp) / 'uv').symlink_to(shutil.which('uv') or '/usr/bin/false')
+            os.environ.update(PATH=temp + os.pathsep + os.environ['PATH'], CODEX_HOME=temp,
+                              GUSNOTEBOOK_UV=str(Path(temp) / 'uv'))
+            rerun_isolated(__file__)
     url = os.environ['GUSNOTEBOOK_TEST_URL']
     root = Path(os.environ['GUSNOTEBOOK_TEST_ROOT']).resolve()
     notebook = root / 'work' / 'review.ipynb'
@@ -59,7 +71,9 @@ def main():
         page.goto(url, wait_until='domcontentloaded')
         page.wait_for_function('booted && skillList.length')
         page.select_option('#agent-kind', 'pi')
-        page.get_by_role('button', name='New agent session in the directory shown in Files').click()
+        assert page.evaluate('terms.length') == 0
+        expect(page.locator('#settings-pi')).to_be_hidden()
+        page.click('#new-chat')
         expect(page.locator('#settings-pi')).to_be_visible()
         page.fill('#set-pi-url', f'http://127.0.0.1:{server.server_port}/v1')
         page.fill('#set-pi-key', 'fake-key')
@@ -71,7 +85,8 @@ def main():
         expect(page.locator('#settings-back')).to_be_hidden()
         page.reload()
         page.wait_for_function('booted && skillList.length')
-        expect(page.locator('#agent-kind')).to_have_value('pi')
+        expect(page.locator('#new-agent-input textarea')).to_have_attribute('placeholder', 'Message Pi…')
+        assert page.evaluate('terms.length') == 0
         page.evaluate('path => openFile(path)', str(notebook))
         page.wait_for_function('cells.length === 1')
         page.evaluate("""api('/api/focus' + nbq(), {method:'POST', body:JSON.stringify({cell_id:cells[0].id})})""")
@@ -152,6 +167,48 @@ def main():
         expect(page.locator('.term-host.on .chat-user')).to_have_count(3)
         assert len(server.prompts) == 3
         page.evaluate("closeTerminal(terms[0].id)")
+
+        # A recording Codex PTY and the real Pi extension. Check what the
+        # model actually receives, including a second pass through native history.
+        page.select_option('#agent-kind', 'codex')
+        page.click('#new-chat')
+        expect(rows).to_contain_text('CLIPBOARDWORD')
+        source = page.evaluate('activeTerm')
+        headers = {'X-Session-Id': page.evaluate('currentSession'), 'X-Terminal-Id': source}
+        for payload in [dict(prompt='Use the July measurements', turn_id='prior'),
+                        dict(finished=True, turn_id='prior', answer='I updated analysis.py. ' + 'x' * 8000 + ' Next step is a chart.')]:
+            assert page.context.request.post(url + 'api/prompt', headers=headers, data=payload).ok
+        expect(replies.last).to_contain_text('Next step is a chart.')
+        page.select_option('#agent-kind', 'pi')
+        assert page.evaluate('activeTerm') == source
+        draft.fill('Make the chart')
+        draft.press('Enter')
+        expect(replies.last).to_contain_text('Local answer 4', timeout=15000)
+        request = json.dumps(server.prompts[-1]['messages'][-1]['content'])
+        assert 'Make the chart' in request and 'Use the July measurements' in request, request[:500]
+        assert 'analysis.py' in request and 'Next step is a chart.' in request
+        assert len(request) < 4500 and 'CLIPBOARDWORD' not in request
+        page.reload()
+        expect(replies.first).to_have_attribute('aria-label', 'Codex')
+        expect(replies.last).to_contain_text('Local answer 4')
+        expect(page.locator('.term-host.on .chat-user').last).to_have_text('Make the chart')
+        page.click('#agent-history-button')
+        saved = page.locator('.agent-history-row').filter(has_text='Make the chart')
+        expect(saved.locator('strong')).to_have_text('Make the chart')
+        saved.get_by_role('button', name='History').click()
+        preview = page.locator('#agent-history-messages')
+        expect(preview).to_contain_text('Use the July measurements')
+        expect(preview).not_to_contain_text('GusNotebook handoff')
+        page.get_by_role('button', name='Close agent sessions').click()
+        page.locator('.tterm[data-kind=codex]').click()
+        page.select_option('#agent-kind', 'pi')
+        page.click('#new-chat')
+        expect(page.locator('.term-host.on')).to_have_attribute('data-kind', 'pi')
+        draft.fill('Start independently')
+        draft.press('Enter')
+        expect(replies.last).to_contain_text('Local answer 5', timeout=15000)
+        assert 'July measurements' not in json.dumps(server.prompts[-1]['messages'])
+        assert 'analysis.py' not in json.dumps(server.prompts[-1]['messages'])
         browser.close()
         server.shutdown()
     print('PASS: Pi discovery, first submission, focused cell, live skills, resume and the terminal message box')

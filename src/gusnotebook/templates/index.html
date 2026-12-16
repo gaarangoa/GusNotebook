@@ -27,6 +27,7 @@
   <nav class="sidebar-rail" id="sidebar-rail" aria-label="Sidebar sections">
     <button class="sidebar-button" id="sidebar-files" onclick="showSidebarSection('files', true)" aria-label="Files" title="Files" aria-controls="sidebar-files-pane" aria-pressed="true"><span data-icon="folder"></span></button>
     <button class="sidebar-button" id="sidebar-sessions" onclick="showSidebarSection('sessions', true)" aria-label="Sessions" title="Sessions" aria-controls="sessions" aria-pressed="false"><span data-icon="sessions"></span></button>
+    <button class="sidebar-button" id="sidebar-terminal" onclick="openTerminal(null,'shell')" aria-label="New terminal in the directory shown in Files" title="New terminal in the directory shown in Files" aria-controls="agent-pane"><span data-icon="shell"></span></button>
     <button class="sidebar-button" id="sidebar-skills" onclick="showSidebarSection('skills', true)" aria-label="Skills" title="Skills" aria-controls="skills" aria-pressed="false"><span data-icon="skills"></span></button>
     {% if LOCAL_TUNNEL_MANAGER %}<button class="sidebar-button" id="sidebar-tunnels" onclick="showSidebarSection('tunnels', true)" aria-label="Tunnels" title="Tunnels" aria-controls="tunnels" aria-pressed="false"><span data-icon="tunnel"></span></button>{% endif %}
     <button class="sidebar-button" id="sidebar-git" onclick="showSidebarSection('git', true)" aria-label="Git" title="Git" aria-controls="git-pane" aria-pressed="false"><span data-icon="git"></span></button>
@@ -140,7 +141,7 @@
       <nav class="header-tools" aria-label="Workspace controls">
         <button class="files-btn icon-button" id="settings-button" onclick="openSettings()" title="Settings" aria-label="Settings"><span data-icon="settings"></span></button>
         <button class="files-btn icon-button" id="workspace-more" onclick="toggleWorkspaceMenu(event)" aria-haspopup="menu" aria-expanded="false" aria-controls="workspace-menu" title="More workspace actions" aria-label="More workspace actions"><span data-icon="more"></span></button>
-        <button class="files-btn icon-button" id="toggle-terminal" onclick="togglePanel('terminal')" aria-label="Toggle terminal panel" title="Hide terminal panel" aria-controls="agent-pane" aria-pressed="true" aria-expanded="true"><span data-icon="terminal"></span></button>
+        <button class="files-btn icon-button" id="toggle-terminal" onclick="togglePanel('terminal')" aria-label="Toggle chat and terminal panel" title="Hide chat and terminal panel" aria-controls="agent-pane" aria-pressed="true" aria-expanded="true"><span data-icon="panel"></span></button>
       </nav>
       <div class="workspace-menu" id="workspace-menu" role="menu" aria-label="Workspace actions" hidden>
         <button id="focus-toggle" role="menuitemcheckbox" tabindex="-1" aria-checked="false" onclick="closeWorkspaceMenu(); toggleNotebookFocus()"><span data-icon="focus"></span>Focus notebook<span class="menu-check" data-icon="check"></span></button>
@@ -348,22 +349,10 @@
   <div class="splitter" id="splitter" role="separator" tabindex="0" aria-label="Resize terminal panel" aria-orientation="vertical" aria-controls="agent-pane"></div>
 
   <div class="right" id="agent-pane" role="region" aria-label="Agents and terminals">
-    <div class="bar">
-      <select class="agent-select" id="agent-kind" onchange="rememberAgentKind()"
-              title="Agent provider for the next session">
-        <option value="claude">Claude</option>
-        <option value="codex">Codex</option>
-        <option value="pi">Pi</option>
-      </select>
-      <button class="term-btn" onclick="openSelectedAgent()"
-              title="New agent session in the directory shown in Files"><span data-icon="agent"></span>Agent</button>
-      <button class="term-btn" onclick="openTerminal(null,'shell')"
-              title="New terminal in the directory shown in Files"><span data-icon="terminal"></span>Terminal</button>
-      <button class="term-btn" id="agent-history-button" onclick="AgentHistory.open()"
-              title="Browse agent sessions on this machine" aria-label="Browse agent sessions"
-              aria-haspopup="dialog" aria-controls="agent-history-back"><span data-icon="history"></span></button>
+    <div class="chat-header">
+      <div class="term-tabs" id="term-tabs"></div>
+      <button type="button" id="agent-history-button" onclick="AgentHistory.open()" aria-label="Browse agent sessions" title="Agent sessions" aria-haspopup="dialog" aria-controls="agent-history-back"><span data-icon="comment"></span></button>
     </div>
-    <div class="term-tabs" id="term-tabs"></div>
     <div id="terminal-stack"></div>
   </div>
 </div>

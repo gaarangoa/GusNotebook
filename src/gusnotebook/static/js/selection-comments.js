@@ -322,7 +322,7 @@ window.SelectionComments = (() => {
   open.onclick = () => {
     if (!current) return;
     const terminal = promptAgent(active);
-    const kind = terminal?.kind || el('agent-kind').value;
+    const kind = selectedAgentKind(terminal);
     current.target = {terminal, kind, cwd:active.slice(0, active.lastIndexOf('/')) || '/'};
     const agent = kind[0].toUpperCase() + kind.slice(1);
     el('comment-agent').textContent = terminal ? agent + ' · ' + terminal.label : 'New ' + agent + ' agent';

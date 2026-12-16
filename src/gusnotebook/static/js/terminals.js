@@ -22,6 +22,7 @@ document.fonts.load('12px "IBM Plex Mono"').then(fonts => {
 }).catch(() => {});
 
 const AGENT_KIND_KEY = 'gusnotebook-agent-kind';
+let preferredAgentKind = 'claude';
 
 const agentIcons = new Map([['claude', 'agent'], ['codex', 'code'], ['pi', 'pi']]);
 const agentNames = {claude:'Claude', codex:'Codex', pi:'Pi'};
@@ -31,22 +32,83 @@ function terminalFontSize(kind) {
   return agentIcons.has(kind) ? Math.max(10, size - 1) : size;
 }
 
-function rememberAgentKind() {
-  const kind = document.getElementById('agent-kind').value;
+// A running server may still have the previous toolbar template cached.
+const oldAgentBar = document.querySelector('#agent-pane > .bar');
+if (!document.querySelector('#agent-pane > .chat-header')) {
+  const header = document.createElement('div');
+  header.className = 'chat-header';
+  const tabs = document.getElementById('term-tabs');
+  const historyButton = document.getElementById('agent-history-button');
+  historyButton.className = '';
+  historyButton.title = 'Agent sessions';
+  historyButton.innerHTML = icon('comment');
+  tabs.before(header);
+  header.append(tabs, historyButton);
+}
+if (oldAgentBar) {
+  const shellButton = oldAgentBar.querySelector('button[onclick*="shell"]');
+  shellButton.className = 'sidebar-button';
+  shellButton.id = 'sidebar-terminal';
+  shellButton.innerHTML = icon('shell');
+  document.getElementById('sidebar-sessions').after(shellButton);
+  document.getElementById('toggle-terminal').innerHTML = icon('panel');
+  oldAgentBar.remove();
+}
+
+try {
+  const kind = localStorage.getItem(AGENT_KIND_KEY);
+  if (agentIcons.has(kind)) preferredAgentKind = kind;
+} catch (e) {}
+
+// One picker follows the active composer. Each tab keeps its own input and draft.
+const chatControls = document.createElement('div');
+chatControls.className = 'chat-controls';
+chatControls.innerHTML = `
+  <label class="agent-select">
+    <span class="agent-name" aria-hidden="true"></span>${icon('chevronDown')}
+    <select id="agent-kind" aria-label="Select agent" title="Select an agent">
+      ${Object.entries(agentNames).map(([kind, name]) => `<option value="${kind}">${name}</option>`).join('')}
+    </select>
+  </label>
+  <button type="button" id="new-chat">${icon('plus')}New chat</button>
+  <div class="handoff-note" role="status" hidden></div>`;
+const agentPicker = chatControls.querySelector('select');
+const newChat = chatControls.querySelector('button');
+function selectedAgentKind(t) {
+  return t?.nextKind || (agentIcons.has(t?.kind) ? t.kind : preferredAgentKind);
+}
+
+agentPicker.onchange = () => {
+  const kind = agentPicker.value, t = activeAgentTerm();
+  if (!agentIcons.has(kind)) return;
+  preferredAgentKind = kind;
   try { localStorage.setItem(AGENT_KIND_KEY, kind); } catch (e) {}
+  if (t) t.nextKind = kind !== t.kind ? kind : null;
   updateNewAgentInput();
-}
+  syncChatControls();
+};
+newChat.onclick = () => startAgentChat(agentPicker.value);
 
-function restoreAgentKind() {
-  let kind = 'claude';
-  try { kind = localStorage.getItem(AGENT_KIND_KEY) || kind; } catch (e) {}
-  if (agentIcons.has(kind)) {
-    document.getElementById('agent-kind').value = kind;
+function syncChatControls() {
+  const t = findTerm(activeTerm);
+  const form = t ? t.host.querySelector('.terminal-input') : document.getElementById('new-agent-input');
+  if (!form) return;
+  // The desktop shell hides its mobile command form, so keep the launcher outside it.
+  const anchor = t?.kind === 'shell' ? form : form.querySelector('.terminal-compose');
+  if (chatControls.parentElement !== anchor.parentElement) anchor.before(chatControls);
+  const kind = selectedAgentKind(t);
+  agentPicker.value = kind;
+  chatControls.dataset.kind = kind;
+  chatControls.querySelector('.agent-name').innerHTML = icon(agentIcons.get(kind)) + agentNames[kind];
+  newChat.title = 'New ' + agentNames[kind] + ' chat in the directory shown in Files';
+  const note = chatControls.querySelector('.handoff-note');
+  note.hidden = !t?.nextKind && !t?.handoff;
+  note.textContent = note.hidden ? '' :
+    'Send shares recent messages with ' + agentNames[kind] + '. New chat starts fresh.';
+  if (agentIcons.has(t?.kind)) {
+    form.querySelector('textarea').placeholder = 'Message ' + agentNames[kind] + '…';
+    t.updateInput();
   }
-}
-
-function openSelectedAgent() {
-  openTerminal(null, document.getElementById('agent-kind').value);
 }
 
 const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -62,11 +124,10 @@ function renderTermTabs() {
       <span class="tn">${escapeHtml(t.label)}</span>
       <span class="tx" role="button" tabindex="0" aria-label="Close ${escapeAttr(t.label)} terminal" onclick="closeTerminal('${t.id}', event)">${icon('close')}</span>
     </div>`).join('');
-  if (phoneView.matches) {
-    document.querySelector('#term-tabs .active')?.scrollIntoView({block:'nearest', inline:'nearest'});
-  }
+  document.querySelector('#term-tabs .active')?.scrollIntoView({block:'nearest', inline:'nearest'});
   for (const t of visible) t.updateInput?.();
   updateNewAgentInput();
+  syncChatControls();
   window.AgentChat?.sync();
 }
 
@@ -106,6 +167,7 @@ function openTerminalHere(kind) {
 
 /** Build the xterm for a session and wire it to its PTY. */
 function attachTerm(info, starting = false) {
+  if (info.agent_session) info.label = AgentChat.promptLabel(info.label);
   const host = document.createElement('div');
   // The PTY must never paint or receive focus before Chat attaches.
   host.className = agentIcons.has(info.kind) ? 'term-host chatting' : 'term-host';
@@ -330,11 +392,34 @@ async function waitForClaudeInput(t) {
   throw error;
 }
 
+async function continueWithAgent(source, kind) {
+  if (source.commandPanel?.active) throw new Error('Finish the open command first.');
+  if (source.id !== activeTerm || source.nextKind !== kind || agentPicker.disabled) {
+    throw new Error('Check the selected agent and try again.');
+  }
+  agentPicker.disabled = newChat.disabled = true;
+  try {
+    const history = await AgentChat.handoff(source, kind);
+    if (source !== activeAgentTerm() || source.nextKind !== kind) throw new Error('The active chat changed.');
+    const target = await openTerminal(source.cwd, kind);
+    if (!target) return;
+    source.nextKind = null;
+    target.handoff = history;
+    syncChatControls();
+    return target;
+  } finally {
+    agentPicker.disabled = newChat.disabled = false;
+  }
+}
+
 async function sendPromptToAgent(text, {terminal = promptAgent(active), cwd = null, direct = false,
-                                       kind = document.getElementById('agent-kind').value} = {}) {
+                                       kind = selectedAgentKind(terminal)} = {}) {
   const path = active, workspace = currentSession;
   let t = terminal;
-  if (!t) {
+  if (t && t.kind !== kind) {
+    t = await continueWithAgent(t, kind);
+    if (!t) throw new Error('Finish setting up the selected agent and try again.');
+  } else if (!t) {
     t = await openTerminal(cwd, kind || 'claude');
   }
   await waitForTermSocket(t);
@@ -364,8 +449,10 @@ async function sendPromptToAgent(text, {terminal = promptAgent(active), cwd = nu
     focusTerm(t.id);
   }
   // Quoted document text must never be able to end a paste or send control keys.
-  const clean = text.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
   const command = direct && window.AgentCommands?.isCommand(text);
+  // Native menus must receive the exact command. Reserve context for the first message.
+  const prompt = !command && t.handoff ? text + t.handoff : text;
+  const clean = prompt.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
   if (t.codexLocked) throw new Error('This Codex conversation is open in another app. Retry or fork it first.');
   if (t.commandPanel?.active) throw new Error('Finish the open command first.');
   if (command) t.commandPanel?.start(clean);
@@ -374,7 +461,13 @@ async function sendPromptToAgent(text, {terminal = promptAgent(active), cwd = nu
   // explicitly for commands as well as messages.
   t.ws.send('\x1b[200~' + (command ? clean.trimEnd() : clean) + '\x1b[201~\r');
   // Commands can open interactive pickers and never emit a prompt hook.
-  if (!command) window.AgentChat?.sent(t, clean);
+  if (!command) {
+    if (t.handoff) {
+      t.handoff = null;
+      syncChatControls();
+    }
+    window.AgentChat?.sent(t, clean);
+  }
   t.term.scrollToBottom();
   return t;
 }
@@ -436,7 +529,6 @@ function fitTerm() {
   }
 }
 window.addEventListener('resize', fitTerm);
-restoreAgentKind();
 if (booted) bootTerminals();
 else window.addEventListener('workspace-ready', bootTerminals, {once: true});
 
@@ -515,37 +607,55 @@ function makeTerminalInput(agent, terminal) {
 function updateNewAgentInput() {
   const previous = document.getElementById('new-agent-input');
   if (previous && previous.dataset.workspace !== currentSession) previous.remove();
-  const kind = document.getElementById('agent-kind').value;
-  const placeholder = 'Message ' + agentNames[kind] + '…';
+  const placeholder = 'Message ' + agentNames[preferredAgentKind] + '…';
   if (previous?.isConnected) {
     previous.hidden = !!terms.length;
     previous.querySelector('textarea').placeholder = placeholder;
     return;
   }
   if (terms.length || !currentSession) return;
-  const {form, field, submit, resize} = makeTerminalInput(true);
+  const {form, field, submit} = makeTerminalInput(true);
   form.id = 'new-agent-input';
   form.dataset.workspace = currentSession;
   document.getElementById('agent-pane').append(form);
   field.placeholder = placeholder;
   field.oninput = () => { submit.disabled = !field.value.trim(); };
-  form.onsubmit = async event => {
+  form.onsubmit = event => {
     event.preventDefault();
     if (submit.disabled || terms.length || form.dataset.workspace !== currentSession) return;
-    submit.disabled = field.readOnly = true;
-    try {
-      const t = await openTerminal(fileState.path, document.getElementById('agent-kind').value);
-      if (!t || t.id !== activeTerm || form.dataset.workspace !== currentSession) return;
-      const text = field.value;
-      field.value = '';
-      field.style.height = '';
-      await t.sendDraft(text);
-    } finally {
+    startAgentChat(preferredAgentKind, true);
+  };
+}
+
+// New chat always starts fresh. Only Send delivers a prelaunch draft.
+async function startAgentChat(kind, send = false) {
+  if (agentPicker.disabled || !agentIcons.has(kind)) return;
+  const source = activeAgentTerm();
+  const form = terms.length ? null : document.getElementById('new-agent-input');
+  const field = form?.querySelector('textarea'), submit = form?.querySelector('[type=submit]');
+  agentPicker.disabled = newChat.disabled = true;
+  if (field) submit.disabled = field.readOnly = true;
+  try {
+    const t = await openTerminal(fileState.path, kind);
+    if (t && source) source.nextKind = null;
+    if (!t || t.id !== activeTerm || !field?.isConnected || !field.value) return;
+    const text = field.value;
+    field.value = '';
+    field.style.height = '';
+    if (send) return t.sendDraft(text);
+    const draft = t.host.querySelector('.terminal-draft');
+    draft.value = text;
+    draft.dispatchEvent(new Event('input', {bubbles:true}));
+  } finally {
+    agentPicker.disabled = newChat.disabled = false;
+    // On a failed launch or a setup dialog, still show the actual active agent.
+    updateNewAgentInput();
+    syncChatControls();
+    if (field) {
       field.readOnly = false;
       submit.disabled = !field.value.trim();
-      resize();
     }
-  };
+  }
 }
 
 /* Each terminal owns its unsent draft, including while input is hidden. */
@@ -590,11 +700,12 @@ function wireTerminalInput(t) {
   field.placeholder = agent ? 'Message ' + agentNames[t.kind] + '…' : 'Type a command';
   const canSend = () => t.alive && t.ws?.readyState === WebSocket.OPEN;
   const updateSubmit = () => {
-    submit.disabled = busy || !canSend() || claudeStarting(t) || !!t.codexLocked || !(agent ? field.value.trim() : field.value);
+    submit.disabled = busy || (!t.nextKind && (!canSend() || claudeStarting(t) || !!t.codexLocked)) ||
+      !(agent ? field.value.trim() : field.value);
   };
   t.updateInput = () => {
     const connected = canSend();
-    field.disabled = !t.alive || !!t.codexLocked;
+    field.disabled = !t.nextKind && (!t.alive || !!t.codexLocked);
     // Avoid summoning a second soft keyboard over xterm's invisible input.
     const nativeInput = agent && !t.host.classList.contains('chatting');
     t.term.textarea.inputMode = phoneView.matches && !nativeInput ? 'none' : 'text';
@@ -633,7 +744,15 @@ function wireTerminalInput(t) {
     busy = true;
     updateSubmit();
     try {
-      if (agent) await sendPromptToAgent(text, {terminal:t, direct:true});
+      if (t.nextKind) {
+        const target = await continueWithAgent(t, t.nextKind);
+        if (!target) return;
+        // Move the draft before waiting for the new CLI. Trust and setup screens
+        // can delay submission, and the draft must still be editable afterwards.
+        if (field.value === text) field.value = '';
+        return await target.sendDraft(text);
+      }
+      if (agent) await sendPromptToAgent(text, {terminal:t, direct:true, kind:t.kind});
       else {
         if (!canSend()) return;
         t.term.paste(text);

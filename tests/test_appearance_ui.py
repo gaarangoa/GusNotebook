@@ -48,7 +48,7 @@ def main():
         page.frame_locator('iframe[data-output-frame]').locator('table').wait_for()
         def expect_font_size(size):
             for selector in ['body', '.app-header .tab', '.file-row', '.strip-head', '.toolbar .tb',
-                             '#agent-kind', '.term-btn', '.md-rendered',
+                             '#agent-kind', '#new-chat', '.md-rendered',
                              '.cm-content', '.cm-lineNumbers .cm-gutterElement', '.output.stream',
                              '.output.result', '.output.error', '.output-raw']:
                 expect(page.locator(selector).first).to_have_css('font-size', f'{size}px')
@@ -64,11 +64,19 @@ def main():
         expect_font_size(12)
         expect(page.locator('#toggle-files')).to_have_count(0)
         expect(page.locator('#toggle-terminal')).to_be_visible()
-        expect(page.locator('#sidebar-terminal')).to_have_count(0)
+        expect(page.locator('#sidebar-terminal')).to_be_visible()
+        expect(page.locator('#agent-history-button')).to_be_visible()
         expect(page.locator('#agent-pane')).to_be_visible()
         header = page.locator('.app-header').bounding_box()
         toolbar = page.locator('#toolbar').bounding_box()
         assert header['height'] == 32
+        def check_header_alignment(*selectors):
+            tabs = page.locator('.app-header').bounding_box()
+            for selector in ('#sidebar-files', *selectors):
+                box = page.locator(selector).bounding_box()
+                assert (box['y'], box['height']) == (tabs['y'], tabs['height']), (selector, box, tabs)
+        check_header_alignment('.files-head', '.chat-header')
+        assert page.locator('#crumbs').bounding_box()['height'] == toolbar['height']
         assert header['x'] == toolbar['x'] and header['width'] == toolbar['width']
         for selector in ['#app', '#files', '#agent-pane', '.app-header']:
             assert page.locator(selector).bounding_box()['y'] == 0, selector
@@ -84,7 +92,7 @@ def main():
         # Each rail button opens its own full-height section.
         for section in ['skills', 'sessions']:
             page.click('#sidebar-' + section)
-            assert page.locator('#' + section + ' .strip-head').bounding_box()['height'] == 44
+            check_header_alignment('#' + section + ' .strip-head', '.chat-header')
             expect(page.locator('#sidebar-' + section)).to_have_attribute('aria-pressed', 'true')
             expect(page.locator('#sidebar-files-pane')).not_to_be_visible()
         page.click('#sidebar-skills')
@@ -273,6 +281,8 @@ def main():
         expect(page.locator('#sidebar-rail')).to_be_visible()
         expect(page.locator('#sidebar-sessions')).to_have_attribute('aria-pressed', 'false')
         page.locator('#sidebar-sessions').press('ArrowDown')
+        expect(page.locator('#sidebar-terminal')).to_be_focused()
+        page.keyboard.press('ArrowDown')
         expect(page.locator('#sidebar-skills')).to_be_focused()
         page.keyboard.press('Enter')
         expect(page.locator('#skills')).to_be_visible()
@@ -498,6 +508,7 @@ def main():
             expect(page.locator('#sidebar-files')).to_have_attribute('aria-pressed', 'true')
             assert page.evaluate('!document.getElementById("files").inert')
             assert page.locator('#files').bounding_box()['y'] == 0
+            check_header_alignment('.files-head')
             page.keyboard.press('Escape')
             expect(page.locator('#sidebar-files')).to_be_focused()
             page.click('#sidebar-skills')
@@ -507,6 +518,7 @@ def main():
             page.click('#sidebar-sessions')
             expect(page.locator('#sessions')).to_be_visible()
             expect(page.locator('#skills')).not_to_be_visible()
+            check_header_alignment('#sessions .strip-head')
             page.screenshot(path=str(screenshots / f'sidebar-{width}.png'))
             page.click('#sidebar-sessions')
             expect(page.locator('#files')).not_to_be_visible()
@@ -514,6 +526,7 @@ def main():
                 page.click('#toggle-terminal')
                 assert page.evaluate('!document.getElementById("agent-pane").inert')
                 assert page.locator('#agent-pane').bounding_box()['y'] == 0
+                check_header_alignment('.chat-header')
                 terminal = page.locator('#agent-pane').bounding_box()
                 assert terminal['x'] >= 44 and terminal['x'] + terminal['width'] == width
                 page.keyboard.press('Escape')

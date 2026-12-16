@@ -66,7 +66,7 @@ function applyLayout() {
   const terminalButton = document.getElementById('toggle-terminal');
   terminalButton.setAttribute('aria-expanded', String(terminalOpen));
   terminalButton.setAttribute('aria-pressed', String(terminalOpen));
-  terminalButton.title = terminalOpen ? 'Hide terminal panel' : 'Show terminal panel';
+  terminalButton.title = terminalOpen ? 'Hide chat and terminal panel' : 'Show chat and terminal panel';
   document.getElementById('focus-toggle').setAttribute('aria-checked', String(focus));
   for (const [id, current, min, max] of [['file-splitter', fw, 200, Math.min(480, width * .25)],
       ['splitter', tw, 300, Math.max(300, width - fw - 486)]]) {
@@ -91,7 +91,7 @@ function togglePanel(name) {
   }
   saveLayout(); applyLayout();
   if (panelDrawer) document.querySelector(name === 'files'
-    ? '.sidebar-pane:not([hidden]) button' : '#agent-pane button')?.focus();
+    ? '.sidebar-pane:not([hidden]) button' : '#term-tabs .active, #agent-kind')?.focus();
 }
 function ensurePanel(name) {
   if (document.getElementById(name === 'files' ? 'files' : 'agent-pane').inert) togglePanel(name);
@@ -163,7 +163,7 @@ document.addEventListener('keydown', event => {
   }
 });
 document.getElementById('sidebar-rail').addEventListener('keydown', event => {
-  const buttons = [...event.currentTarget.querySelectorAll('button')];
+  const buttons = [...event.currentTarget.querySelectorAll(':scope > .sidebar-button')];
   const index = buttons.indexOf(document.activeElement);
   if (index < 0 || !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
   event.preventDefault();

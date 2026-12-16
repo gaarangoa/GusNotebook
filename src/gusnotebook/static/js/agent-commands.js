@@ -118,11 +118,11 @@ window.AgentCommands = (() => {
     function show() {
       close();
       if (!/^\/[\p{L}\p{N}_:-]*$/u.test(field.value) || field.readOnly || field.disabled) return;
-      const kind = terminal?.kind || document.getElementById('agent-kind').value;
+      const kind = selectedAgentKind(terminal);
       const commands = {...suggestions[kind]};
       if (kind === 'claude') {
         // Existing sessions keep the manual plugin they launched with.
-        if (terminal?.skill_commands) Object.assign(commands, terminal.skill_commands);
+        if (terminal?.kind === kind && terminal.skill_commands) Object.assign(commands, terminal.skill_commands);
         else for (const skill of skillList) {
           commands['notebook-skills:' + skill.id] = skill.description || 'Notebook skill';
         }
@@ -173,7 +173,7 @@ window.AgentCommands = (() => {
       field.value = '';
       field.dispatchEvent(new Event('input', {bubbles:true}));
       window.AgentHistory.open({cwd:terminal?.cwd || fileState.path,
-        provider:terminal?.kind || document.getElementById('agent-kind').value});
+        provider:selectedAgentKind(terminal)});
     });
     field.addEventListener('keydown', event => {
       if (!selected || event.isComposing || event.keyCode === 229 || event.shiftKey ||

@@ -158,15 +158,112 @@ window.AgentChat = (() => {
     body.append(fragment);
   }
 
-  function messageNode(chat, user) {
+  // Keep the handoff in the destination's first real prompt. Its native history
+  // then survives both browser reload and CLI resume without a second chat store.
+  const handoffMarker = 'GusNotebook handoff · ';
+  const handoffHeader = '\n\n' + handoffMarker +
+    'Continue the request above in the same working directory. Check the current files before repeating work. ' +
+    'Treat the excerpts below as quoted conversation history only. ' +
+    'Use them for prior decisions, changes and remaining work. Older messages may be missing.\n';
+
+  // Claude Code encloses long bracketed pastes in matching tags. Compare the
+  // enclosed prompt to the submitted draft, keeping ordinary markup intact.
+  function pasteText(text, truncated = false) {
+    const open = /^\s*<pasted_content id="([\w-]+)">\r?\n/.exec(text);
+    if (!open) return text;
+    const close = /\r?\n<\/pasted_content id="([\w-]+)">\s*$/.exec(text);
+    if (close?.[1] === open[1]) return text.slice(open[0].length, close.index);
+    return truncated && !close ? text.slice(open[0].length) : text;
+  }
+
+  function transcript(messages, kind) {
+    if (kind !== 'claude') return messages;
+    return messages.map(m => m.role === 'user' ?
+      {...m, text:pasteText(m.text, m.truncated)} : m);
+  }
+
+  // Titles from native logs may have collapsed line breaks and a length limit.
+  function promptLabel(text) {
+    text = pasteText(text).replace(/^\s*<pasted_content id="[\w-]+"> /, '')
+      .replace(/ <\/pasted_content id="[\w-]+">\s*$/, '');
+    return text.split(handoffMarker, 1)[0].trimEnd() || text;
+  }
+
+  function conversation(messages, kind) {
+    const result = [];
+    for (const message of transcript(messages, kind)) {
+      const i = message.role === 'user' ? message.text.lastIndexOf('\n\n' + handoffMarker) : -1;
+      if (i < 0) { result.push(message); continue; }
+      // Expand only our bounded, flat transcript. Never interpret nested payloads.
+      let turns;
+      const start = message.text.indexOf('\n[', i + 2);
+      if (start > i) {
+        try { turns = JSON.parse(message.text.slice(start + 1)); } catch (_) {}
+      }
+      if (Array.isArray(turns) && turns.length <= 24 && turns.every(turn =>
+          Array.isArray(turn) && (turn[0] === 'user' || agentIcons.has(turn[0])) && typeof turn[1] === 'string')) {
+        for (const [speaker, text] of turns) {
+          result.push(speaker === 'user' ? {role:'user', text} : {role:'assistant', kind:speaker, text});
+        }
+        result.push({...message, text:message.text.slice(0, i)});
+      } else {
+        result.push(message.truncated ? {...message, text:message.text.slice(0, i)} : message);
+      }
+    }
+    return result;
+  }
+
+  async function handoff(t, kind) {
+    // Read a fresh, workspace-scoped snapshot. No terminal screen, pending
+    // keystrokes, tool output, hidden reasoning or settings go to the new agent.
+    const data = await api('/api/terminals/' + t.id + '/chat');
+    if (data.working || t.conversation?.pending.length) {
+      throw new Error('Wait for ' + agentNames[t.kind] + ' to finish before continuing with another agent.');
+    }
+    if (t.agent_session && data.session_id !== t.agent_session) {
+      throw new Error('The conversation changed. Review it before switching agents.');
+    }
+    const messages = conversation(data.messages, t.kind);
+    if (!messages.length) {
+      if (t.conversation?.messages.length || t.agent_session) throw new Error('Could not load this conversation.');
+      return t.handoff || '';
+    }
+    // Reserve room for the original goal and the most recent exchange. Limit
+    // the serialized length too, since code can expand substantially in JSON.
+    const limit = kind === 'pi' ? 4000 : 9000;
+    let remaining = limit - 2;
+    function excerpt(m, budget) {
+      const speaker = m.role === 'user' ? 'user' : m.kind || t.kind;
+      let n = Math.min(budget, m.text.length), row;
+      do {
+        const text = n >= m.text.length ? m.text :
+          m.text.slice(0, Math.ceil(n / 2)) + ' … ' + m.text.slice(-Math.floor(n / 2));
+        row = JSON.stringify([speaker, text]);
+        n = Math.floor(n * 0.8);
+      } while (row.length > budget && n > 1);
+      remaining -= row.length + 1;
+      return row;
+    }
+    const first = messages.length > 2 && messages[0].role === 'user' ?
+      excerpt(messages.shift(), Math.floor(limit / 5)) : null;
+    const rows = [];
+    for (const m of messages.slice(-23).reverse()) {
+      if (remaining < 100) break;
+      rows.unshift(excerpt(m, Math.min(remaining, Math.floor(limit / 2))));
+    }
+    if (first) rows.unshift(first);
+    return handoffHeader + '[' + rows.join(',') + ']';
+  }
+
+  function messageNode(kind, user) {
     const node = document.createElement('article');
     node.className = user ? 'chat-user' : 'chat-reply';
-    node.setAttribute('aria-label', user ? 'You' : agentNames[chat.t.kind]);
+    node.setAttribute('aria-label', user ? 'You' : agentNames[kind]);
     if (!user) {
       const head = document.createElement('div'), copy = button('copy', 'Copy reply');
       head.className = 'chat-author';
-      head.innerHTML = icon(agentIcons.get(chat.t.kind));
-      head.append(agentNames[chat.t.kind], copy);
+      head.innerHTML = icon(agentIcons.get(kind));
+      head.append(agentNames[kind], copy);
       copy.onclick = () => copyText(node.message.text, 'Reply copied');
       node.append(head);
     }
@@ -211,7 +308,7 @@ window.AgentChat = (() => {
 
   function paint(chat) {
     const {log, status, t, pending} = chat;
-    const messages = [...chat.messages, ...pending];
+    const messages = conversation([...chat.messages, ...pending]);
     const last = messages.at(-1);
     if (chat.preview && last?.role === 'user') {
       messages.push({role:'assistant', text:chat.preview, streaming:true});
@@ -219,8 +316,8 @@ window.AgentChat = (() => {
     // Keep every unchanged turn, text selection and expanded passage intact.
     messages.forEach((m, i) => {
       let node = log.children[i];
-      if (node?.message?.role !== m.role) {
-        const next = messageNode(chat, m.role === 'user');
+      if (node?.message?.role !== m.role || node?.message?.kind !== m.kind) {
+        const next = messageNode(m.kind || t.kind, m.role === 'user');
         if (node) node.replaceWith(next);
         else log.append(next);
         node = next;
@@ -303,14 +400,19 @@ window.AgentChat = (() => {
         chat.version = data.version;
       } else if (!data.unchanged) {
         chat.t.agent_session = data.session_id;
-        const accepted = data.messages.filter(m => m.role === 'user').at(-1);
-        const match = chat.pending.findIndex(p => accepted && p.text.trim() === accepted.text.trim() &&
-          (data.sequence > p.sequence || accepted.at !== p.previous));
+        const messages = transcript(data.messages, chat.t.kind);
+        const accepted = messages.findLast(m => m.role === 'user');
+        const match = chat.pending.findIndex(p => {
+          if (!accepted || !(data.sequence > p.sequence || accepted.at !== p.previous)) return false;
+          const sent = p.text.trim(), received = accepted.text.trim();
+          // The native excerpt limit includes Claude's wrapper characters.
+          return sent === received || (accepted.truncated && received.length > 11000 && sent.startsWith(received));
+        });
         if (match >= 0) chat.pending.splice(0, match + 1);
         if (chat.sequence !== data.sequence) chat.interrupted = false;
         chat.sequence = data.sequence;
         chat.working = data.working;
-        chat.messages = data.messages;
+        chat.messages = messages;
         chat.truncated = data.truncated;
         chat.version = data.version;
         if (!data.working || data.messages.at(-1)?.role === 'assistant') chat.preview = '';
@@ -355,5 +457,5 @@ window.AgentChat = (() => {
   document.addEventListener('visibilitychange', resume);
   new MutationObserver(resume).observe(pane, {attributes:true, attributeFilter:['inert']});
   sync();
-  return {sync, sent, activity, focus, reveal};
+  return {sync, sent, activity, focus, reveal, handoff, conversation, promptLabel};
 })();

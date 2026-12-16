@@ -1,9 +1,8 @@
 # Reports backed by notebooks
 
-Work in the normal GusNotebook workspace: HTML and notebook tabs in the center,
-Claude/Codex terminal chat on the right. Create or open a project with
-**+ → Project**, then use the usual **Agent → Claude or Codex** control
-while browsing its folder. The agent receives the project's approved input paths,
+Create or open a project with **+ → Project**. While browsing its folder,
+start a new chat with Claude, Codex, or Pi on the right. HTML and notebook
+tabs open in the center. The agent receives the project's approved input paths,
 environment, layout, provenance rules and Git exclusions automatically.
 The **project-report**, **html-slide-deck** and **d3-visualization** skills
 start enabled for notebook exports, presentation design and D3 charts.
@@ -33,9 +32,9 @@ The [slide-deck skill](../src/gusnotebook/bundled_skills/html-slide-deck/SKILL.m
 includes a separate editable copy of the template and covers standalone decks
 as well. Editing or deleting this skill leaves new project scaffolding intact.
 
-There is one Agent control. The terminal's working directory determines its
-project: registered project folders and their subfolders receive project rules,
-and the closest project wins if projects are nested. Outside those folders,
+The terminal's working directory determines which project rules apply.
+Registered project folders and their subfolders receive project rules.
+The closest project wins if projects are nested. Outside those folders,
 agents use the regular notebook/HTML workflow. Opening a file or changing browser
 tabs does not change a terminal's project or give it unrelated focused content.
 The prompt hook and `gusnb` commands refresh context when the terminal changes

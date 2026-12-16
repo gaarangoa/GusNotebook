@@ -7,8 +7,9 @@ Python analysis and complete D3 rendering code live in ordinary Jupyter cells.
 The agent runs those cells and embeds their actual outputs into the requested
 HTML layout. A figure links back to its generating cell.
 
-Use the normal **Agent** control. Project instructions apply automatically inside
-registered project folders and subfolders; outside them, the normal notebook/HTML
+Select an agent above the message box and click **+ New chat**.
+Project instructions apply automatically in
+registered project folders and subfolders. Outside them, the normal notebook/HTML
 workflow applies. Changing browser tabs does not change the terminal's context.
 A terminal can also select a project with `gusnb project create/open`.
 Approved input files are referenced at their original paths, without dataset copies.

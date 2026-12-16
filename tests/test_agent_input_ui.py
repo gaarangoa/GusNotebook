@@ -57,7 +57,8 @@ def main():
     work = Path(os.environ['GUSNOTEBOOK_TEST_ROOT']) / 'work'
     with sync_playwright() as playwright:
         browser = launch_browser(playwright)
-        page = browser.new_page(viewport={'width': 1440, 'height': 890})
+        context = browser.new_context(viewport={'width': 1440, 'height': 890})
+        page = context.new_page()
         page.set_default_timeout(7000)
         errors = []
         page.on('pageerror', lambda err: errors.append(str(err)))
@@ -75,7 +76,14 @@ def main():
         authenticate_browser(page.context, url)
         page.goto(url, wait_until='domcontentloaded')
         page.wait_for_function('booted && fileState.path')
-        page.select_option('#agent-kind', 'claude')
+        picker = page.get_by_role('combobox', name='Select agent')
+        launch = page.get_by_role('button', name='New chat', exact=True)
+        expect(picker).to_have_value('claude')
+        expect(launch).to_be_visible()
+        expect(page.locator('#agent-pane > .bar')).to_have_count(0)
+        expect(page.locator('#agent-pane .chat-header #agent-history-button')).to_be_visible()
+        expect(page.locator('#sidebar-rail #agent-history-button')).to_have_count(0)
+        expect(page.locator('#sidebar-rail #sidebar-terminal')).to_be_visible()
         new = page.locator('#new-agent-input .terminal-draft')
         draft = page.locator('.term-host.on .terminal-draft')
         submit = page.locator('.term-host.on [type=submit]')
@@ -177,18 +185,38 @@ def main():
         expect(log.locator('article')).to_have_count(0)
         page.evaluate('closeTerminal(activeTerm)')
         new.fill('Start in an approved folder')
-        new.press('Enter')
+        before = claude.read_bytes()
+        launch.click()
+        expect(draft).to_have_value('Start in an approved folder')
+        expect(submit).to_be_enabled()
+        assert claude.read_bytes() == before
+        draft.press('Enter')
         eventually(lambda: claude.read_bytes().endswith(b'\x1b[200~Start in an approved folder\x1b[201~\r'))
         expect(draft).to_have_value('')
         draft.fill('Draft for Claude')
 
-        page.select_option('#agent-kind', 'codex')
-        page.get_by_role('button', name='New agent session in the directory shown in Files').click()
+        picker.select_option('codex')
+        expect(draft).to_have_value('Draft for Claude')
+        assert page.evaluate('terms.length') == 1
+        launch.click()
         expect(rows).to_contain_text('CLIPBOARDWORD')
+        expect(picker).to_have_value('codex')
+        assert page.evaluate('terms.length') == 2
+        first_codex = page.evaluate('activeTerm')
+        draft.fill('First Codex draft')
+        launch.click()
+        page.wait_for_function('terms.length === 3 && activeAgentTerm()?.kind === "codex"')
+        assert page.evaluate('activeTerm') != first_codex
         expect(draft).to_have_value('')
+        page.evaluate('closeTerminal(activeTerm)')
+        assert page.evaluate('activeTerm') == first_codex
+        expect(draft).to_have_value('First Codex draft')
+        draft.fill('')
         expect(draft).to_have_css('font-size', '12px')
         expect(draft).to_have_attribute('placeholder', 'Message Codex…')
         height = bubble.bounding_box()['height']
+        assert picker.bounding_box()['y'] < bubble.bounding_box()['y']
+        assert launch.bounding_box()['y'] == picker.bounding_box()['y']
         assert height <= 40
         assert bubble.bounding_box()['y'] + height >= 870
         expect(rows).to_be_hidden()
@@ -229,14 +257,67 @@ def main():
         expect(latest).to_be_visible()
         hook(prompt='Next question', turn_id='two')
         expect(status).to_have_text('Working…')
+        picker.select_option('claude')
+        draft.fill('Continue from here')
+        draft.press('Enter')
+        expect(page.get_by_text('Could not send. Wait for Codex', exact=False)).to_be_visible()
+        expect(draft).to_have_value('Continue from here')
+        assert page.evaluate('terms.length') == 2
         hook(finished=True, turn_id='two', answer='Next answer')
         expect(replies.last).to_contain_text('Next answer')
         assert scroll.evaluate('el => el.scrollTop') == 0
         latest.click()
         expect(latest).to_be_hidden()
         expect(replies.last).to_be_in_viewport()
-        # Toolbar selection only changes future terminals.
-        page.select_option('#agent-kind', 'pi')
+        # Send continues in the source folder even after browsing elsewhere.
+        elsewhere = work / 'elsewhere'
+        elsewhere.mkdir()
+        page.evaluate('path => browse(path)', str(elsewhere))
+        before = claude.read_bytes()
+        expect(page.locator('.handoff-note')).to_contain_text('shares recent messages with Claude')
+        draft.press('Enter')
+        eventually(lambda: len(claude.read_bytes()) > len(before) and claude.read_bytes().endswith(b'\x1b[201~\r'))
+        sent = claude.read_bytes()[len(before):]
+        assert sent.startswith(b'\x1b[200~Continue from here')
+        assert b'Revenue grew by 12%' in sent and b'Next answer' in sent
+        assert b'CLIPBOARDWORD' not in sent and b'Draft for Claude' not in sent
+        assert Path(page.evaluate('activeAgentTerm().cwd')).resolve() == work.resolve()
+        expect(replies.last).to_have_attribute('aria-label', 'Codex')
+        expect(log.locator('.chat-user').last).to_have_text('Continue from here')
+        # Claude wraps larger bracketed pastes in both the hook and native log.
+        # Matching that wrapped prompt must remove the optimistic message.
+        wrapped = '\n\n<pasted_content id="ab12">\n' + sent[6:-7].decode() + '\n</pasted_content id="ab12">\n'
+        hook(prompt=wrapped, turn_id='continued')
+        expect(status).to_have_text('Working…')
+        hook(finished=True, turn_id='continued', answer='Continued on Claude')
+        expect(status).to_be_empty()
+        expect(log.locator('.chat-user')).to_have_count(3)
+        expect(replies.last).to_have_attribute('aria-label', 'Claude')
+        expect(replies.last).to_contain_text('Continued on Claude')
+        expect(log).not_to_contain_text('GusNotebook handoff')
+        expect(log).not_to_contain_text('pasted_content')
+        next_context = page.evaluate("AgentChat.handoff(activeAgentTerm(), 'pi')")
+        assert next_context.count('GusNotebook handoff') == 1
+        assert '["codex","Next answer"]' in next_context and '["claude","Continued on Claude"]' in next_context
+        assert page.evaluate('text => cellPromptCaption(text)', wrapped) == 'Continue from here'
+        # Reattach in a fresh view without discarding the other tabs' test drafts.
+        restored = context.new_page()
+        restored.goto(page.url, wait_until='domcontentloaded')
+        restored_log = restored.locator('.term-host.on .chat-messages')
+        expect(restored_log.locator('.chat-user')).to_have_count(3)
+        expect(restored_log.locator('.chat-reply')).to_have_count(3)
+        expect(restored_log.locator('.chat-reply').last).to_contain_text('Continued on Claude')
+        expect(restored.locator('.term-host.on .chat-status')).to_be_empty()
+        restored.close()
+        draft.fill('Follow up')
+        draft.press('Enter')
+        eventually(lambda: claude.read_bytes().endswith(b'\x1b[200~Follow up\x1b[201~\r'))
+        page.evaluate('path => browse(path)', str(work))
+        expect(draft).to_have_attribute('placeholder', 'Message Claude…')
+        expect(picker).to_have_value('claude')
+        page.evaluate('closeTerminal(activeTerm)')
+        expect(picker).to_have_value('codex')
+        expect(replies.last).to_contain_text('Next answer')
         draft.fill('/')
         expect(menu).to_have_attribute('aria-label', 'Codex commands')
         expect(menu).to_contain_text('/worktree')
@@ -328,7 +409,6 @@ def main():
         expect(draft).to_be_focused()
         for text in ('/tmp/file.txt', '/model\nsecond line', 'use /model', '/foo \x1b[201~'):
             assert not page.evaluate('s => AgentCommands.isCommand(s)', text)
-        page.select_option('#agent-kind', 'codex')
         draft.fill('What is the trend in the measurements collected in the last few months?')
         narrow = bubble.bounding_box()['height']
         assert narrow > height
@@ -351,8 +431,10 @@ def main():
         expect(draft).to_be_visible()
         expect(rows).to_be_hidden()
         page.locator('.tterm[data-kind=claude]').click()
+        expect(picker).to_have_value('claude')
         expect(draft).to_have_value('Draft for Claude')
         page.locator('.tterm[data-kind=codex]').click()
+        expect(picker).to_have_value('codex')
         expect(draft).to_have_value('Keep this draft')
         expect(page.locator('#set-agent-input')).to_have_count(0)
         page.get_by_role('button', name='Show terminal', exact=True).click()
@@ -377,6 +459,8 @@ def main():
         page.locator('.tterm[data-kind=codex]').click()
         page.set_viewport_size({'width':390, 'height':760})
         page.click('#toggle-terminal')
+        expect(launch).to_be_in_viewport()
+        expect(picker).to_be_in_viewport()
         expect(rows).to_be_hidden()
         expect(page.locator('.term-host.on .terminal-keys')).to_be_hidden()
         expect(page.locator('#agent-pane textarea.terminal-draft:visible')).to_have_count(1)

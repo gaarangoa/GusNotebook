@@ -1,6 +1,6 @@
 # Agent sessions by folder
 
-Use the small **Agent sessions** history button beside **Agent** and **Terminal**.
+Click **Agent sessions** (the speech bubble at the top of the chat panel).
 Each time you open the picker, it selects the current **Files** folder and
 shows its sessions and those in all its subfolders, including collapsed branches.
 Choose **All sessions** to browse the computer running GusNotebook.
@@ -19,6 +19,13 @@ open here, GusNotebook focuses its terminal. If it's open in another workspace,
 choose **Close and resume here** to stop that terminal and reopen the saved
 conversation with this workspace's instructions. This interrupts work running
 in that terminal. **Cancel** leaves it running. Other terminals stay open.
+
+To continue with a different agent, select it above the message box and send
+your next message. The new agent opens in the original folder and receives
+the first available request and recent exchanges. Long messages may be
+shortened, especially for Pi. The excerpts become part of that agent's saved
+conversation. Running commands and private tool output stay with the original
+agent. Use **+ New chat** for a fresh conversation in the **Files** folder.
 
 Use the row's **History** button for a text preview. **All sessions** returns to the list. The history
 button stays available after resuming. The preview also offers **Resume in

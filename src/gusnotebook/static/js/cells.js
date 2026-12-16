@@ -2129,7 +2129,7 @@ function cellHtml(c) {
 
 // Only shorten the caption. History and "Ask again" use the saved prompt.
 function cellPromptCaption(prompt) {
-  let text = String(prompt).trim().replace(/\s+/g, ' ');
+  let text = (window.AgentChat?.promptLabel(String(prompt)) ?? String(prompt)).trim().replace(/\s+/g, ' ');
   // visAgentPrompt wraps the user's description in instructions for the terminal.
   if (text.startsWith('Turn this GusNotebook Vis request ')) {
     const description = text.split('User visualization request: ')[1];

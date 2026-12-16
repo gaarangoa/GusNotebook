@@ -18,17 +18,28 @@ decisions, and communicate findings with a clear record of how they evolved.
 
 Runs on **macOS and Linux (including WSL)**, locally or on a remote computer.
 Agent CLIs are optional. Install them where the workspace runs.
-Use the **Agent sessions** history button beside **Agent** and **Terminal** to
+Use **Agent sessions** (the speech bubble at the top of the chat panel) to
 find, preview, rename, resume, or delete saved Claude, Codex and Pi conversations.
 The list opens on the current **Files** folder and includes all its subfolders.
 Choose **All sessions** to browse the whole machine. [Folder session history](docs/agent-sessions.md).
 
 ## Typing to an agent
 
-Agent sessions open in Chat, including after a browser reload. Type in the
-box at the bottom, press **Enter** to send or **Shift+Enter** for a new line.
-With no tabs open, the first message starts the selected agent in the folder
-shown in **Files**.
+Choose Claude, Codex, or Pi above the message box. Selecting an agent alone
+leaves the conversation and draft in place.
+
+- **+ New chat** opens a fresh chat in the folder shown in **Files**.
+- **Send** continues the current conversation. If you selected a different
+  agent, it opens in a separate tab in the original working directory. The
+  original agent stays open. Wait for its reply to finish before switching.
+
+On a switch, the new agent receives excerpts of the earlier user messages
+and replies with your first message. These excerpts can include selected
+document text and are saved in the new agent's own conversation history.
+Use **+ New chat** to start without sharing prior messages.
+
+With no tabs open, you can type a message and press **Enter** to start the
+displayed agent. **Shift+Enter** adds a line.
 
 Type `/` at the start of a message to browse commands for the active agent.
 Click a picker such as `/model` or use the arrow keys and **Enter** to open
@@ -54,7 +65,8 @@ close it there and choose **Retry**, or choose **Fork** to work on a copy.
 For raw output, click the terminal icon beside the message box. **Back to chat**
 restores the same draft and session. If Claude asks about folder trust, click
 **Review setup**, make your choice, and send your draft once setup is complete.
-The separate **Terminal** button still opens a plain shell.
+Use **New terminal** in the left sidebar to open a plain shell in the folder
+shown in **Files**. The top-right panel button shows or hides chats and terminals.
 
 ## Comment on a selection
 
@@ -62,7 +74,7 @@ Select text in Markdown, an HTML preview, a notebook cell or its output.
 Choose **Comment**, type your request and press **Enter** or **Send**.
 Use **Shift+Enter** for a new line and **Esc** to cancel. The box shows which
 agent will receive the comment. If no suitable agent is running, sending starts
-the provider selected in the terminal panel. Comments never go to a shell.
+the last agent you chose. Comments never go to a shell.
 
 The agent receives your request, the file path, the selected text and the cell
 ID when applicable. Selections over 12,000 characters are excerpted. A thin
@@ -73,8 +85,9 @@ without completion hooks use a pause in terminal output as a fallback.
 
 ## Phone browsers
 
-Open the same workspace link on your phone. Tap the terminal icon at the top
-right to open an agent or shell. Type in the message box and tap **Send**.
+Open the same workspace link on your phone. Tap the top-right panel button
+to show your chats, or **New terminal** in the left sidebar to start a shell.
+Type in the message box and tap **Send**.
 Use the arrow keys and **Enter** for choices inside the terminal. Each open
 terminal keeps its own draft while you switch tabs. If the connection drops,
 tap **Reconnect** to reattach without resending the draft.
@@ -117,7 +130,8 @@ doesn't establish who made it. Use **Change history** to undo recorded changes.
 3. Enter an API key if required. **Find models** requests the server's
    `/models` list. Select a model with tool calling, or enter the exact ID
    manually if discovery is unavailable. Match the context window to the
-   server setting. Save, choose **Pi** in the agent picker and click **Agent**.
+   server setting. Save your settings, choose **Pi** above the message box,
+   and click **+ New chat**.
 
 Pi runs file and shell tools on the workspace computer. Prompts, notebook
 context and tool results go to the configured server via streaming
@@ -207,8 +221,8 @@ full recorded history, including deleted steps and output versions, and export
 the audit log as `.jsonl`. Ordinary `.ipynb` notebooks remain available.
 [Get started with scientific notebooks](docs/gspy.md).
 
-Use **+ → Project**, then the usual **Agent** control with Claude, Codex or Pi
-inside its folder, for reports backed by your approved data.
+Use **+ → Project**, then start a new chat with Claude, Codex, or Pi while
+browsing the project folder to create reports backed by your approved data.
 It opens the HTML and linked Jupyter notebook in normal workspace tabs, manages
 Python with uv, and keeps the Python analysis and plotting code visible
 in the notebook. Executed outputs are embedded into your HTML layout with
