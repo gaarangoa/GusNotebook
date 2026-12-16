@@ -12,9 +12,11 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import threading
+import time
 from uuid import UUID, uuid4
 
 from .persistence import atomic_write
@@ -88,6 +90,75 @@ def message(record, provider):
         return None
     return {'role': item['role'], 'text': content[:12000], 'at': record.get('timestamp'),
             'truncated': len(content) > 12000}
+
+
+def tool_label(tool):
+    """Describe a public action without exposing commands, tool results or arbitrary tool names."""
+    name = tool.get('name')
+    name = name.lower() if isinstance(name, str) else ''
+    args = tool.get('arguments', tool.get('input'))
+    if isinstance(args, str) and len(args) < 16384:
+        try:
+            args = json.loads(args)
+        except (ValueError, RecursionError):
+            args = None
+    if not isinstance(args, dict):
+        args = {}
+    if name in ('bash', 'shell', 'shell_command', 'exec_command'):
+        command = args.get('cmd') or args.get('command')
+        if isinstance(command, str):
+            command = command[:256].lstrip()
+            if re.match(r'(?:(?:uv run |python3? -m )?(?:pytest|unittest)|(?:npm|pnpm|yarn|cargo|go) test)\b', command):
+                return 'Running tests'
+            if re.match(r'(?:rg|grep|find|ls|fd)\b', command):
+                return 'Searching files'
+            if re.match(r'git (?:diff|status|log|show)\b', command):
+                return 'Checking Git'
+        return 'Running a command'
+    if name in ('grep', 'glob', 'search', 'find', 'list_dir', 'list_files'):
+        return 'Searching files'
+    if name in ('websearch', 'web_search', 'web_search_call', 'webfetch'):
+        return 'Checking the web'
+    if name in ('task', 'agent', 'spawn_agent'):
+        return 'Starting a subagent'
+    if name in ('todowrite', 'update_plan'):
+        return 'Updating the plan'
+    if name in ('apply_patch', 'multiedit'):
+        return 'Editing files'
+    verb = {'read': 'Reading', 'read_file': 'Reading', 'view_image': 'Viewing',
+            'edit': 'Editing', 'notebookedit': 'Editing', 'write': 'Writing'}.get(name)
+    if verb:
+        path = args.get('file_path') or args.get('path') or args.get('notebook_path')
+        filename = path.replace('\\', '/').rsplit('/', 1)[-1] if isinstance(path, str) else ''
+        if not re.fullmatch(r'[\w.() -]{1,80}', filename):
+            filename = 'a file'
+        return f'{verb} {filename}'
+    return 'Using a tool'
+
+
+def tool_actions(record, provider):
+    """Only tool calls. Never interpret model reasoning or tool output as activity."""
+    if record.get('isSidechain') or record.get('isMeta'):
+        return
+    if provider == 'codex':
+        item = record.get('payload')
+        if record.get('type') == 'response_item' and isinstance(item, dict):
+            if item.get('type') in ('function_call', 'custom_tool_call'):
+                yield tool_label(item)
+            elif item.get('type') == 'web_search_call':
+                yield 'Checking the web'
+        return
+    if record.get('type') != ('message' if provider == 'pi' else 'assistant'):
+        return
+    item = record.get('message')
+    if not isinstance(item, dict) or item.get('role') != 'assistant':
+        return
+    blocks = item.get('content')
+    if isinstance(blocks, list):
+        tool_types = ('toolCall',) if provider == 'pi' else ('tool_use', 'server_tool_use')
+        for block in blocks:
+            if isinstance(block, dict) and block.get('type') in tool_types:
+                yield tool_label(block)
 
 
 @lru_cache(maxsize=2048)
@@ -388,16 +459,19 @@ class AgentSessions:
                 continue
         return None
 
-    def preview(self, row):
+    def preview(self, row, *, active_since=None):
         path = Path(row['_path'])
         messages = deque(maxlen=100)
         total = 0
         truncated = path.stat().st_size > WINDOW
+        actions = deque(maxlen=5)
         for record in records(path, tail=True):
             item = message(record, row['provider'])
             if item:
                 total += 1
                 messages.append(item)
+            if active_since is not None and timestamp(record.get('timestamp')) >= active_since:
+                actions.extend(tool_actions(record, row['provider']))
         # Limit the HTTP response as well as the disk read.
         kept, size = [], 0
         for item in reversed(messages):
@@ -405,7 +479,10 @@ class AgentSessions:
                 break
             kept.append(item)
             size += len(item['text'])
-        return dict(messages=list(reversed(kept)), truncated=truncated or total > len(kept) or any(m['truncated'] for m in kept))
+        result = dict(messages=list(reversed(kept)), truncated=truncated or total > len(kept) or any(m['truncated'] for m in kept))
+        if active_since is not None:
+            result['actions'] = list(actions)
+        return result
 
     def rename(self, row, title):
         if (not isinstance(title, str) or not title.strip() or len(title.strip()) > 180 or
@@ -441,6 +518,7 @@ class LiveChat:
         self.lock = threading.Lock()
         self.session_id = self.path = self.turn = None
         self.working = False
+        self.started = None
         self.partial = ''
         self.recent = deque(maxlen=16)
         self.version = 0
@@ -452,6 +530,7 @@ class LiveChat:
             self.session_id, self.path = session_id, path
             self.recent.clear()
             self.working = False
+            self.started = None
             self.partial = ''
             self.version += 1
 
@@ -462,6 +541,7 @@ class LiveChat:
         with self.lock:
             self.bind(session_id)
             self.turn, self.working, self.partial = turn, True, ''
+            self.started = time.time()
             self.append('user', prompt)
             self.version += 1
             self.sequence += 1
@@ -481,6 +561,7 @@ class LiveChat:
             if isinstance(answer, str) and answer.strip():
                 self.append('assistant', answer)
             self.working, self.partial = False, ''
+            self.started = None
             self.version += 1
 
     def read(self, manager, provider, since=None):
@@ -490,6 +571,9 @@ class LiveChat:
             recent, partial = list(self.recent), self.partial
             stream_revision = self.stream_revision
             state = dict(session_id=sid, working=self.working, sequence=self.sequence)
+            started = self.started
+            if started is not None:
+                state['elapsed'] = max(0, time.time() - started)
         path = manager.live_path(provider, sid, cached)
         stat = path.stat() if path else None
         base = f'{revision}:{stat.st_mtime_ns}:{stat.st_size}' if stat else str(revision)
@@ -503,7 +587,8 @@ class LiveChat:
             with self.lock:
                 if sid == self.session_id:
                     self.path = path
-        data = manager.preview({'provider': provider, '_path': path}) if path else dict(messages=[], truncated=False)
+        data = (manager.preview({'provider': provider, '_path': path}, active_since=started)
+                if path else dict(messages=[], truncated=False))
         messages = data['messages']
         if not messages:
             messages.extend(recent)

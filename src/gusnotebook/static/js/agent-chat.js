@@ -28,11 +28,22 @@ window.AgentChat = (() => {
     thread.innerHTML = '<div class="chat-scroll" tabindex="0" aria-label="Conversation">' +
       '<div class="chat-note" hidden>Showing recent messages</div>' +
       '<div class="chat-messages" role="log" aria-label="Messages" aria-relevant="additions"></div>' +
-      '<div class="chat-status" role="status"></div></div>';
+      '<div class="chat-progress" hidden>' +
+        '<div class="chat-status" role="status"></div>' +
+        '<span class="chat-elapsed" aria-hidden="true"></span>' +
+        '<button class="chat-recent" type="button" aria-expanded="false" hidden>Recent ' + icon('chevronDown') + '</button>' +
+        '<ol class="chat-steps" aria-label="Recent actions" hidden></ol>' +
+      '</div></div>';
     box.append(thread);
     const scroll = thread.querySelector('.chat-scroll');
     const log = thread.querySelector('.chat-messages');
     const status = thread.querySelector('.chat-status');
+    const elapsed = thread.querySelector('.chat-elapsed');
+    const recent = thread.querySelector('.chat-recent');
+    const steps = thread.querySelector('.chat-steps');
+    steps.id = 'chat-steps-' + t.id;
+    recent.setAttribute('aria-controls', steps.id);
+    recent.setAttribute('aria-label', 'Recent actions');
     const latest = button('down', 'Jump to latest message');
     latest.className = 'chat-latest';
     latest.hidden = true;
@@ -44,8 +55,12 @@ window.AgentChat = (() => {
     const form = t.host.querySelector('.terminal-compose');
     form.prepend(toggle);
     form.lastElementChild.before(stop);
-    const chat = {t, screen, thread, scroll, log, status, latest, toggle, stop, form,
-      messages:[], follow:true, loading:true, pending:[]};
+    const chat = {t, screen, thread, scroll, log, status, elapsed, recent, steps, latest, toggle, stop, form,
+      messages:[], follow:true, loading:true, pending:[], actions:[]};
+    recent.onclick = () => {
+      recent.setAttribute('aria-expanded', String(steps.hidden));
+      paint(chat);
+    };
     scroll.onscroll = () => {
       if (!visible(chat)) return;
       chat.follow = nearEnd(scroll);
@@ -65,6 +80,7 @@ window.AgentChat = (() => {
       if (t.ws?.readyState !== WebSocket.OPEN || !t.alive) return;
       t.ws.send('\x1b');
       chat.interrupted = true;
+      clearProgress(chat);
       paint(chat);
     };
     // Terminal output is a wake-up for providers that append transcript
@@ -306,8 +322,54 @@ window.AgentChat = (() => {
     }
   }
 
+  // Temporary activity belongs to this turn, never to messages or handoffs.
+  function clearProgress(chat) {
+    chat.actions = [];
+    chat.screenAction = '';
+    chat.started = null;
+    chat.recent.setAttribute('aria-expanded', 'false');
+    chat.steps.replaceChildren();
+    chat.elapsed.textContent = '';
+    chat.status.textContent = '';
+    chat.status.parentElement.hidden = true;
+  }
+
+  function paintProgress(chat, streaming) {
+    const {t, pending, status, elapsed, recent, steps} = chat;
+    const working = t.alive && !t.codexLocked && !chat.interrupted && (chat.working || pending.length);
+    const active = working && chat.working && !chat.error;
+    const actions = active ? chat.actions : [];
+    const waiting = !chat.working && pending.length && Date.now() - pending[0].at > 5000;
+    chat.stop.hidden = !working;
+    recent.hidden = actions.length < 2 && !(streaming && actions.length);
+    steps.hidden = recent.hidden || recent.getAttribute('aria-expanded') !== 'true';
+    if (steps.hidden) {
+      if (steps.childElementCount) steps.replaceChildren();
+    } else if (steps.childElementCount !== actions.length ||
+               actions.some((action, i) => steps.children[i].textContent !== action)) {
+      steps.replaceChildren(...actions.map(action => {
+        const item = document.createElement('li');
+        item.textContent = action;
+        return item;
+      }));
+    }
+    const latest = actions.at(-1) || chat.screenAction;
+    const progress = streaming ? 'Writing reply…' : steps.hidden && latest ? latest : 'Working…';
+    const label = t.codexLocked ? '' : chat.error ? 'Could not load messages. Retrying…' :
+      !t.alive ? 'Session ended.' : chat.interrupted ? 'Interrupt requested.' :
+      active ? progress : waiting ? 'Waiting for the agent…' : pending.length ? 'Sending…' :
+      chat.loading ? 'Loading conversation…' : '';
+    status.parentElement.hidden = !label;
+    status.classList.toggle('busy', !!working && !waiting && !chat.error);
+    if (status.textContent !== label) status.textContent = label;
+    // The normal chat poll repaints even when the transcript hasn't changed.
+    // Keep the clock outside the live region so readers only announce actions.
+    const seconds = chat.started ? Math.max(0, Math.floor((Date.now() - chat.started) / 1000)) : 0;
+    elapsed.textContent = active ? Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0') : '';
+  }
+
   function paint(chat) {
-    const {log, status, t, pending} = chat;
+    const {log, t, pending} = chat;
     const messages = conversation([...chat.messages, ...pending]);
     const last = messages.at(-1);
     if (chat.preview && last?.role === 'user') {
@@ -325,20 +387,24 @@ window.AgentChat = (() => {
       updateMessage(node, m, t);
     });
     while (log.childElementCount > messages.length) log.lastElementChild.remove();
-    const working = t.alive && !t.codexLocked && (chat.working || pending.length) && !chat.interrupted;
-    const waiting = pending.length && Date.now() - pending[0].at > 5000;
-    chat.stop.hidden = !working;
     chat.thread.querySelector('.chat-note').hidden = !chat.truncated;
-    status.classList.toggle('busy', !!working && !waiting);
-    status.textContent = t.codexLocked ? '' : chat.error ? 'Could not load messages. Retrying…' :
-      !t.alive ? 'Session ended.' :
-      chat.interrupted ? 'Interrupt requested.' : waiting ? 'Waiting for the agent…' :
-      working ? (pending.length ? 'Sending…' : 'Working…') :
-      chat.loading ? 'Loading conversation…' : '';
+    paintProgress(chat, messages.at(-1)?.streaming);
     if (chat.follow) follow(chat);
     else chat.latest.hidden = nearEnd(chat.scroll);
   }
 
+
+  // A CLI may draw a tool row before it flushes the native log. Only map
+  // recognized markers to fixed labels. Never copy the command or its output.
+  function screenAction(line) {
+    if (/^(?:Ran |Running |Bash\()/i.test(line)) return 'Running a command';
+    if (/^(?:Explored\b|Searching |Grep\(|Glob\()/i.test(line)) return 'Searching files';
+    if (/^(?:Read\(|Reading |Viewed image )/i.test(line)) return 'Reading a file';
+    if (/^(?:Edited |Edit\(|Update\(|Write\(|NotebookEdit\()/i.test(line)) return 'Editing files';
+    if (/^(?:WebSearch\(|WebFetch\()/i.test(line)) return 'Checking the web';
+    if (/^(?:Called |Tool\b)/i.test(line)) return 'Using a tool';
+    return '';
+  }
 
   // Claude and Codex can paint a reply before committing a transcript entry.
   // Only preview a newly marked answer below the echoed question. Discard
@@ -347,7 +413,8 @@ window.AgentChat = (() => {
   function preview(chat) {
     const {t, messages, pending} = chat;
     const last = pending.at(-1) || messages.at(-1);
-    if (t.kind === 'pi' || t.codexLocked || !t.alive || (!chat.working && !pending.length) || last?.role !== 'user') return;
+    if (t.kind === 'pi' || t.codexLocked || !t.alive || chat.interrupted ||
+        (!chat.working && !pending.length) || last?.role !== 'user') return;
     const buffer = t.term.buffer.active;
     const question = last.text.trim().replace(/\s+/g, ' ').slice(0, 32);
     if (!question) return;
@@ -361,20 +428,25 @@ window.AgentChat = (() => {
     }
     const prompt = t.kind === 'codex' ? /^\s*›\s+/ : /^\s*[❯>]\s+/;
     const marker = t.kind === 'codex' ? /^\s*•\s+/ : /^\s*[⏺●]\s+/;
-    let found = false, text = '';
+    let found = false, text = '', action = '';
     for (const line of lines) {
       if (prompt.test(line) && line.trim().length > 1) {
         const echo = line.replace(prompt, '').trim().replace(/\s+/g, ' ');
         found = echo.startsWith(question) || (echo.length >= 12 && question.startsWith(echo));
         text = '';
+        action = '';
       } else if (found && marker.test(line)) {
         const start = line.replace(marker, '').trim();
-        text = /^(?:\w+\(|Ran |Explored\b|Edited |Called |Reading |Working\b|Thinking\b|Reasoning\b|Searching |Bash\b|Read\b|Write\b|Update\b|Tool\b|⎿)/i.test(start) ? '' : start;
+        action = screenAction(start);
+        text = action || /^(?:\w+\(|Working\b|Thinking\b|Reasoning\b|Bash\b|Read\b|Write\b|Update\b|⎿)/i.test(start) ? '' : start;
       } else if (text && /^\s{2,}\S/.test(line) && !/^\s*(?:[⎿│╰─✻✶✽·]|esc to |ctrl\+)/i.test(line)) {
         text += ' ' + line.trim();
       } else if (text) break;
     }
-    if (text && text !== chat.preview && (!chat.preview || text.startsWith(chat.preview))) {
+    if (action && action !== chat.screenAction && chat.working && !pending.length) {
+      chat.screenAction = action;
+      paint(chat);
+    } else if (text && text !== chat.preview && (!chat.preview || text.startsWith(chat.preview))) {
       chat.preview = text.slice(0, 12000);
       paint(chat);
     }
@@ -409,9 +481,14 @@ window.AgentChat = (() => {
           return sent === received || (accepted.truncated && received.length > 11000 && sent.startsWith(received));
         });
         if (match >= 0) chat.pending.splice(0, match + 1);
-        if (chat.sequence !== data.sequence) chat.interrupted = false;
+        if (chat.sequence !== data.sequence || !data.working) chat.interrupted = false;
+        if (chat.sequence !== data.sequence || !data.working || !chat.t.alive) clearProgress(chat);
         chat.sequence = data.sequence;
         chat.working = data.working;
+        if (data.working && !chat.interrupted && chat.t.alive) {
+          chat.started ??= Date.now() - (data.elapsed || 0) * 1000;
+          if (data.actions?.length) chat.actions = data.actions;
+        }
         chat.messages = messages;
         chat.truncated = data.truncated;
         chat.version = data.version;
@@ -449,7 +526,10 @@ window.AgentChat = (() => {
     if (!chat) return;
     // Model-backed commands (including skills) continue as normal turns.
     if (msg.type === 'agent_chat') chat.t.commandPanel?.stop();
-    if (msg.type === 'agent_finished') chat.interrupted = false;
+    if (msg.type === 'agent_finished' && !visible(chat)) {
+      clearProgress(chat);
+      chat.version = null;
+    }
     refresh(chat);
   }
   function resume() { refresh(current); }

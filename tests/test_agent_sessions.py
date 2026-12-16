@@ -87,6 +87,56 @@ class AgentSessionTests(SessionFixture):
         self.assertEqual([m['text'] for m in preview['messages']], ['Visible answer'])
         self.assertLess(len(json.dumps(preview)), WINDOW)
 
+    def test_live_actions_only_cover_current_turn_and_never_change_native_history(self):
+        sid, path = write_session(self.codex, 'codex', self.work)
+        chat = terminals.LiveChat()
+        with patch('gusnotebook.agent_sessions.time.time', return_value=100):
+            chat.start(sid, 'first', 'Review changes')
+        calls = [
+            dict(type='function_call', name='exec_command', arguments=json.dumps(dict(cmd='rg secret'))),
+            dict(type='function_call', name='exec_command', arguments=json.dumps(dict(cmd='git diff -- secret'))),
+            dict(type='function_call', name='exec_command', arguments=json.dumps(dict(cmd='pytest -q secret'))),
+            dict(type='function_call_output', output='secret'),
+            dict(type='reasoning', summary='secret'),
+            dict(type='custom_tool_call', name='apply_patch', input='secret'),
+            dict(type='web_search_call', action=dict(query='secret')),
+            dict(type='function_call', name='secret', arguments='malformed')]
+        with path.open('a') as stream:
+            for call in calls:
+                stream.write(json.dumps(dict(type='response_item', timestamp=101, payload=call)) + '\n')
+        content = path.read_bytes()
+        with patch('gusnotebook.agent_sessions.time.time', return_value=104):
+            active = chat.read(self.manager, 'codex')
+        self.assertEqual(active['elapsed'], 4)
+        self.assertEqual(active['actions'], ['Checking Git', 'Running tests', 'Editing files',
+                                             'Checking the web', 'Using a tool'])
+        self.assertNotIn('secret', json.dumps(active))
+        self.assertNotIn('Running tests', json.dumps(active['messages']))
+        chat.finish('first', 'Done')
+        finished = chat.read(self.manager, 'codex', active['version'])
+        self.assertNotIn('actions', finished)
+        self.assertNotIn('elapsed', finished)
+        self.assertNotIn('actions', self.manager.preview(dict(provider='codex', _path=path)))
+        chat.start(sid, 'second', 'Review changes')
+        self.assertEqual(chat.read(self.manager, 'codex')['actions'], [])
+        self.assertEqual(path.read_bytes(), content)
+
+    def test_live_claude_and_pi_actions_only_include_safe_file_names(self):
+        path = self.root / 'tools.jsonl'
+        for provider, kind, block in [('pi', 'message', 'toolCall'), ('claude', 'assistant', 'tool_use')]:
+            with self.subTest(provider=provider):
+                args = {'arguments': dict(path='/secret/index.html')} if provider == 'pi' else {
+                    'input': dict(file_path='/secret/index.html')}
+                content = [dict(type='thinking', thinking='secret'), dict(type=block, name='Read', **args),
+                           dict(type=block, name='Edit', input=dict(path='secret\ntext'))]
+                call = dict(type=kind, timestamp='2026-12-16T12:00:00Z', message=dict(role='assistant', content=content))
+                path.write_text(''.join(json.dumps(row) + '\n' for row in
+                                        [dict(call, timestamp=1), dict(call, isSidechain=True), call]))
+                active = self.manager.preview(dict(provider=provider, _path=path), active_since=100)
+                self.assertEqual(active['actions'], ['Reading index.html', 'Editing a file'])
+                self.assertEqual(active['messages'], [])
+                self.assertNotIn('secret', json.dumps(active))
+
     def test_claude_custom_title_and_only_text_messages(self):
         sid, path = write_session(self.claude, 'claude', self.work)
         with path.open('a') as stream:

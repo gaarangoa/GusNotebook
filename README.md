@@ -57,6 +57,11 @@ live preview when their output is recognizable, then use the conversation
 as the agent saves it. Scroll up to read earlier messages without losing
 your place. The down arrow jumps to the newest reply.
 
+While an agent works, Chat shows elapsed time and the latest action it
+can identify. Open **Recent** to see up to five actions. The display clears
+when the turn ends or you interrupt it. GusNotebook keeps these labels out
+of saved messages and agent handoffs. The agent's own logs are unchanged.
+
 Use `/resume` to choose a conversation for this agent and folder. If another
 GusNotebook workspace has it open, **Close and resume here** asks you to
 confirm before stopping that terminal. If another app owns a Codex conversation,

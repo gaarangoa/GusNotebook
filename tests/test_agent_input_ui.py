@@ -1,9 +1,12 @@
 """One input at a time, live chat, interactive setup and terminal switching."""
+import json
 import os
 from pathlib import Path
 import shutil
 import sys
 import tempfile
+import time
+from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
 from test_terminal_clipboard_ui import RECEIVER, eventually
@@ -144,12 +147,17 @@ def main():
         expect(draft).to_be_focused()
         hook(prompt='Check this folder', turn_id='first')
         expect(status).to_have_text('Working…')
+        output('\r\n❯ Check this folder\r\n⏺ Bash(echo DO_NOT_SHOW)')
+        expect(status).to_have_text('Running a command')
+        expect(log).not_to_contain_text('DO_NOT_SHOW')
         output('\r\n❯ Check this folder\r\n⏺ Looking at')
         expect(replies).to_contain_text('Looking at')
+        expect(status).to_have_text('Writing reply…')
         output(' the folder')
         expect(replies).to_contain_text('Looking at the folder')
         hook(finished=True, turn_id='first', answer='The folder contains **three files**.')
         expect(replies.locator('strong')).to_have_text('three files')
+        expect(status).to_be_hidden()
         expect(log.locator('article')).to_have_count(2)
         assert 'Quick safety' not in log.inner_text()
         assert page.evaluate('terms.length') == 1
@@ -473,6 +481,49 @@ def main():
             {bubbles:true, cancelable:true, inputType:'insertLineBreak'}))""")
         eventually(lambda: logfile.read_bytes().endswith(b'Phone question\x1b[201~\r'))
         assert logfile.read_bytes().count(b'Phone question') == 1
+
+        # The same scoped transcript updates the small progress row, never the chat log.
+        sid = str(uuid4())
+        native = Path(os.environ['CODEX_HOME']) / 'sessions' / '2026' / '12' / '16' / f'rollout-{sid}.jsonl'
+        native.parent.mkdir(parents=True, exist_ok=True)
+        native.write_text(json.dumps(dict(type='session_meta', payload=dict(id=sid, cwd=str(work), source='cli'))) + '\n')
+
+        def tool(name, **args):
+            call = dict(type='function_call', name=name, arguments=json.dumps(args))
+            with native.open('a') as stream:
+                stream.write(json.dumps(dict(timestamp=time.time(), type='response_item', payload=call)) + '\n')
+
+        progress = page.locator('.term-host.on .chat-progress')
+        elapsed = progress.locator('.chat-elapsed')
+        recent = progress.get_by_role('button', name='Recent actions')
+        hook(prompt='Phone question', session_id=sid, turn_id='mobile')
+        tool('read_file', path='/private/src/analysis.py')
+        expect(status).to_have_text('Reading analysis.py')
+        expect(recent).to_be_hidden()
+        tool('exec_command', cmd='pytest -q DO_NOT_SHOW')
+        tool('apply_patch', input='DO_NOT_SHOW')
+        expect(status).to_have_text('Editing files')
+        expect(elapsed).not_to_have_text('0:00')
+        expect(elapsed).not_to_be_empty()
+        recent.click()
+        expect(progress.locator('li')).to_have_text(['Reading analysis.py', 'Running tests', 'Editing files'])
+        expect(progress).not_to_contain_text('DO_NOT_SHOW')
+        expect(log).not_to_contain_text('analysis.py')
+        hook(finished=True, turn_id='mobile', answer='Done')
+        expect(progress).to_be_hidden()
+        expect(progress.locator('li')).to_have_count(0)
+        handoff = page.evaluate("AgentChat.handoff(activeAgentTerm(), 'claude')")
+        assert 'Done' in handoff and 'analysis.py' not in handoff and 'Running tests' not in handoff
+        hook(prompt='Next question', session_id=sid, turn_id='next')
+        expect(status).to_have_text('Working…')
+        tool('exec_command', cmd='git status')
+        expect(status).to_have_text('Checking Git')
+        expect(recent).to_be_hidden()
+        page.get_by_role('button', name='Interrupt agent').click()
+        expect(status).to_have_text('Interrupt requested.')
+        expect(elapsed).to_be_empty()
+        hook(finished=True, turn_id='next')
+        expect(progress).to_be_hidden()
         assert not errors, errors
         browser.close()
     print('PASS: Compact message box, native terminal, interactive setup, drafts and settings')

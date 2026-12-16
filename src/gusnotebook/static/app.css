@@ -2409,7 +2409,7 @@ button:disabled { opacity: .55; cursor: default; }
   height: 100%; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
   padding: 14px 8px 4px; font-size: var(--ui-size); line-height: 1.5;
 }
-.chat-messages, .chat-note, .chat-status { max-width: 740px; margin-inline: auto; }
+.chat-messages, .chat-note, .chat-progress { max-width: 740px; margin-inline: auto; }
 .chat-messages { display: flex; flex-direction: column; gap: 12px; }
 .chat-messages article { overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
 .chat-messages .chat-user {
@@ -2450,8 +2450,26 @@ button:disabled { opacity: .55; cursor: default; }
 .chat-body.md-rendered pre code { white-space: pre; font-size: 1em; }
 .chat-body.md-rendered table { display: block; overflow-x: auto; }
 .streaming .chat-body { white-space: pre-wrap; }
-.chat-note, .chat-status, .chat-messages small { display: block; color: var(--muted); padding: 6px 3px; }
-.chat-status:empty { display: none; }
+.chat-note, .chat-messages small { display: block; color: var(--muted); padding: 6px 3px; }
+.chat-progress {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center;
+  column-gap: 8px; padding: 6px 3px; color: var(--muted); font-size: var(--small-size);
+}
+.chat-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-elapsed { font-variant-numeric: tabular-nums; }
+.chat-recent {
+  display: inline-flex; align-items: center; gap: 3px; border: 0; background: transparent;
+  color: var(--secondary); cursor: pointer; padding: 3px 5px; border-radius: 6px; font: inherit;
+}
+.chat-recent:hover, .chat-recent[aria-expanded="true"] { background: var(--hover); color: var(--accent); }
+.chat-recent .icon { width: 12px; height: 12px; }
+.chat-recent[aria-expanded="true"] .icon { transform: rotate(180deg); }
+.phone-layout .chat-recent { min-height: 34px; }
+.chat-steps {
+  grid-column: 1 / -1; list-style: none; margin: 3px 0 4px 2px; padding: 0 0 0 10px;
+  border-left: 1px solid var(--border-strong); line-height: 1.7; overflow-wrap: anywhere;
+}
+.chat-steps li:last-child { color: var(--text); }
 .chat-status.busy::before {
   content: ""; display: inline-block; border-radius: 50%; width: 6px; height: 6px;
   margin: 0 7px 1px 0; background: var(--accent);

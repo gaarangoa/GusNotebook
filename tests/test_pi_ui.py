@@ -37,7 +37,15 @@ class ModelServer(BaseHTTPRequestHandler):
         self.end_headers()
         answer = f'Local answer {len(self.server.prompts)}'
         parts = ['Local ', 'answer 1'] if len(self.server.prompts) == 1 else [answer]
-        for delta, stop in [*[(dict(role='assistant', content=part), None) for part in parts], ({}, 'stop')]:
+        events = [(dict(role='assistant', content=part), None) for part in parts] + [({}, 'stop')]
+        last = body['messages'][-1]
+        if last['role'] == 'tool':
+            self.server.release_tool.wait(12)
+        elif 'Read the progress fixture' in str(last['content']):
+            read = dict(name='read', arguments=json.dumps(dict(path='progress.txt')))
+            call = dict(index=0, id='call_read', type='function', function=read)
+            events = [(dict(role='assistant', tool_calls=[call]), None), ({}, 'tool_calls')]
+        for delta, stop in events:
             chunk = dict(id='chatcmpl-test', object='chat.completion.chunk', created=1700000000,
                          model=body['model'], choices=[dict(index=0, delta=delta, finish_reason=stop)])
             self.wfile.write(('data: ' + json.dumps(chunk) + '\n\n').encode())
@@ -64,6 +72,7 @@ def main():
     with HTTPServer(('127.0.0.1', 0), ModelServer) as server, sync_playwright() as playwright:
         server.prompts = []
         server.release_reply = threading.Event()
+        server.release_tool = threading.Event()
         threading.Thread(target=server.serve_forever, daemon=True).start()
         browser = launch_browser(playwright)
         page = browser.new_page()
@@ -209,6 +218,20 @@ def main():
         expect(replies.last).to_contain_text('Local answer 5', timeout=15000)
         assert 'July measurements' not in json.dumps(server.prompts[-1]['messages'])
         assert 'analysis.py' not in json.dumps(server.prompts[-1]['messages'])
+
+        # Hold the reply after a real Pi tool call to inspect the live row.
+        (notebook.parent / 'progress.txt').write_text('Fixture contents')
+        draft.fill('Read the progress fixture')
+        draft.press('Enter')
+        progress = page.locator('.term-host.on .chat-progress')
+        try:
+            expect(progress.locator('.chat-status')).to_have_text('Reading progress.txt', timeout=9000)
+            expect(progress).not_to_contain_text('Fixture contents')
+        finally:
+            server.release_tool.set()
+        expect(replies.last).to_contain_text('Local answer 7', timeout=12000)
+        expect(progress).to_be_hidden()
+        expect(page.locator('.term-host.on .chat-messages')).not_to_contain_text('Reading progress.txt')
         browser.close()
         server.shutdown()
     print('PASS: Pi discovery, first submission, focused cell, live skills, resume and the terminal message box')
