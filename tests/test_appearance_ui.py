@@ -91,7 +91,7 @@ def main():
         expect(file_row).to_have_css('font-size', '12px')
         assert file_row.bounding_box()['height'] == 24
         # Each rail button opens its own full-height section.
-        for section in ['skills', 'sessions']:
+        for section in ['skills', 'connectors', 'sessions']:
             page.click('#sidebar-' + section)
             check_header_alignment('#' + section + ' .strip-head', '.chat-header')
             expect(page.locator('#sidebar-' + section)).to_have_attribute('aria-pressed', 'true')
@@ -282,7 +282,7 @@ def main():
         expect(page.locator('#sidebar-rail')).to_be_visible()
         expect(page.locator('#sidebar-sessions')).to_have_attribute('aria-pressed', 'false')
         page.locator('#sidebar-files').focus()
-        for section in ('sessions', 'tunnels', 'skills', 'git', 'timeline'):
+        for section in ('sessions', 'tunnels', 'skills', 'connectors', 'git', 'timeline'):
             page.keyboard.press('ArrowDown')
             expect(page.locator('#sidebar-' + section)).to_be_focused()
         page.locator('#sidebar-skills').focus()

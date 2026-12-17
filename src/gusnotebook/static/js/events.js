@@ -102,6 +102,7 @@ const es = new EventSource(BASE + '/events');
 let eventConnected = false;
 es.onopen = () => {
   if (eventConnected) {
+    window.Connectors?.refresh();
     load().catch(err => flash(errText(err)));
     loadSessions();
     reconcileRunWaiters();
@@ -142,6 +143,7 @@ es.onmessage = (e) => {
     return;
   }
   if (msg.type === 'resync') {
+    window.Connectors?.refresh();
     load().catch(err => flash(errText(err)));
     loadSessions();
     reconcileRunWaiters();
@@ -213,6 +215,7 @@ es.onmessage = (e) => {
   // A skill can be added by editing the markdown outside the app, so the list
   // follows the server rather than only what this page did.
   if (msg.type === 'skills_changed') { loadSkills(); return; }
+  if (msg.type === 'connectors_changed') { window.Connectors?.refresh(); return; }
   if (msg.type === 'text_external_changed') {
     const changed = tab(msg.path);
     if (changed && changed.kind === 'text') markTextExternalConflict(changed);

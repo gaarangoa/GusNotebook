@@ -13,6 +13,7 @@ from .accounts import Accounts
 from .tool_installer import ToolInstaller
 from .projects import ProjectManager
 from .agent_sessions import AgentSessions
+from .connectors import Connectors
 
 
 class Runtime:
@@ -39,6 +40,7 @@ class Runtime:
         self.environments = EnvironmentManager(paths.state("environments.json"))
         self.projects = ProjectManager(paths.state("projects"), publish=self.bus.publish)
         self.agent_sessions = AgentSessions(paths.state("agent-sessions.json"))
+        self.connectors = Connectors(paths.state("connectors.json"), self.bus.publish)
         self.tools = ToolInstaller(paths.state("tools"))
         self.git = GitManager(paths.work_dir(), tools_dir=self.tools.directory)
         self.tunnels = TunnelManager(paths.state("tunnels.json"), git_auth=self.git.auth)
@@ -93,6 +95,7 @@ class Runtime:
             if kernel:
                 kernel.interrupt()
         self.terms.close_all()
+        self.connectors.relay.close()
         self.previews.close_all()
         self.kernels.shutdown_all()
         deadline = time.monotonic() + 3

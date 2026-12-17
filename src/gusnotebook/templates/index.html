@@ -29,6 +29,7 @@
     <button class="sidebar-button" id="sidebar-sessions" onclick="showSidebarSection('sessions', true)" aria-label="Sessions" title="Sessions" aria-controls="sessions" aria-pressed="false"><span data-icon="sessions"></span></button>
     {% if LOCAL_TUNNEL_MANAGER %}<button class="sidebar-button" id="sidebar-tunnels" onclick="showSidebarSection('tunnels', true)" aria-label="Tunnels" title="Tunnels" aria-controls="tunnels" aria-pressed="false"><span data-icon="tunnel"></span></button>{% endif %}
     <button class="sidebar-button" id="sidebar-skills" onclick="showSidebarSection('skills', true)" aria-label="Skills" title="Skills" aria-controls="skills" aria-pressed="false"><span data-icon="skills"></span></button>
+    <button class="sidebar-button" id="sidebar-connectors" onclick="showSidebarSection('connectors', true)" aria-label="Connectors" title="Connectors" aria-controls="connectors" aria-pressed="false"><span data-icon="plug"></span></button>
     <button class="sidebar-button" id="sidebar-git" onclick="showSidebarSection('git', true)" aria-label="Git" title="Git" aria-controls="git-pane" aria-pressed="false"><span data-icon="git"></span></button>
     <button class="sidebar-button" id="sidebar-timeline" onclick="Timeline.open()" aria-label="History" title="History" aria-haspopup="dialog" aria-controls="timeline-back"><span data-icon="history"></span></button>
     <button class="sidebar-button" id="accounts-button" onclick="toggleAccounts(event)" aria-label="Accounts" title="Accounts" aria-haspopup="dialog" aria-controls="accounts-popover" aria-expanded="false"><span data-icon="account"></span><span class="account-dot" hidden></span></button>
@@ -98,6 +99,29 @@
         and session instructions. Linked projects also supply paths, data access
         rules, the environment, source tracking and Git exclusions.
       </details>
+    </section>
+
+    <section class="sidebar-pane" id="connectors" aria-labelledby="sidebar-connectors" hidden>
+      <div class="strip-head"><span class="grow">Connectors</span>
+        <button id="connector-new" class="strip-new" aria-expanded="false" aria-controls="connector-form"><span data-icon="plus"></span> Add</button>
+      </div>
+      <div class="connector-body">
+        <form id="connector-form" hidden>
+          <label for="connector-source">MCP server or setup page</label>
+          <input id="connector-source" type="url" required maxlength="2048" placeholder="https://example.com/mcp" autocomplete="off" spellcheck="false">
+          <small>Use a public link without keys or tokens.</small>
+          <label for="connector-agent">Setup</label>
+          <select id="connector-agent"></select>
+          <label id="connector-name-label" for="connector-name">Name</label>
+          <input id="connector-name" type="text" maxlength="40" pattern="[a-z][a-z0-9_\-]{0,39}" autocomplete="off" spellcheck="false" placeholder="research">
+          <div class="connector-actions">
+            <button class="files-btn" type="button" id="connector-cancel">Cancel</button>
+            <button class="btn primary" type="submit" id="connector-send">Connect</button>
+          </div>
+        </form>
+        <p id="connector-error" role="alert" hidden></p>
+        <div id="connector-list"></div>
+      </div>
     </section>
 
     <section class="sidebar-pane" id="git-pane" aria-labelledby="sidebar-git" hidden>
@@ -866,6 +890,7 @@ results = pd.read_csv(<span class="sample-string">"data.csv"</span>)</pre><p>Rea
 <script src="{{ BASE_URL }}/static/js/agent-commands.js"></script>
 <script src="{{ BASE_URL }}/static/js/terminals.js"></script>
 <script src="{{ BASE_URL }}/static/js/agent-chat.js"></script>
+<script src="{{ BASE_URL }}/static/js/connectors.js"></script>
 <script src="{{ BASE_URL }}/static/js/comment-ranges.js"></script>
 <script src="{{ BASE_URL }}/static/js/selection-comments.js"></script>
 <script src="{{ BASE_URL }}/static/js/agent-session-folders.js"></script>

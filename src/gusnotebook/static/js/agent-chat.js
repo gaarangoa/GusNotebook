@@ -301,12 +301,12 @@ window.AgentChat = (() => {
     }
     body.replaceChildren();
     if (message.role === 'user') {
-      const [question, selection] = message.text.split(/\n\nGusNotebook selection · [0-9a-f]{16} · /);
+      const [question, kind, context] = message.text.split(/\n\nGusNotebook (selection|connector) · [0-9a-f]{16} · /);
       body.textContent = question;
-      if (selection) {
+      if (context) {
         const details = document.createElement('details'), title = document.createElement('summary');
-        title.textContent = 'Selected passage';
-        details.append(title, selection);
+        title.textContent = kind === 'connector' ? 'Setup instructions' : 'Selected passage';
+        details.append(title, context);
         body.append(details);
       }
     } else if (message.streaming) {
@@ -510,6 +510,7 @@ window.AgentChat = (() => {
   function sent(t, text) {
     const chat = t.conversation;
     if (!chat) return;
+    chat.scroll.querySelector('.connector-result')?.remove();
     chat.interrupted = false;
     chat.preview = '';
     chat.pending.push({role:'user', text:text.slice(0, 12000), at:Date.now(), sequence:chat.sequence || 0,

@@ -76,7 +76,7 @@ def list_models(url, key):
     return sorted({r["id"] for r in rows if isinstance(r, dict) and valid_model(r.get("id"))})
 
 
-def command(settings, resume):
+def command(settings, resume, *, mcp=False):
     validate(settings)
     model = settings["pi_model"]
     if not model:
@@ -93,11 +93,18 @@ def command(settings, resume):
             "compaction": {"reserveTokens": 1536, "keepRecentTokens": 1536},
             "branchSummary": {"reserveTokens": 1536},
         }), mode=0o600)
-    args = ["pi", "--agent-dir", str(root), "--offline", "--no-approve",
-            "--no-extensions", "--extension", str(Path(__file__).with_name("pi_extension.js")),
-            "--no-mcp", "--no-skills", "--no-prompt-templates", "--no-context-files",
-            "--no-themes", "--thinking", "off", "--tools", "read,bash,edit,write",
-            "--provider", "gus-local", "--model", model, "--models", f"gus-local/{model}"]
+    args = ["pi", "--agent-dir", str(root), "--offline", "--no-approve", "--no-extensions"]
+    if mcp:
+        # --no-extensions also suppresses Pi's built-ins. Load just these two
+        # so MCP tools are discoverable without adding their schemas up front.
+        args.extend(["--extension", "builtin:mcp", "--extension", "builtin:tool-search"])
+    else:
+        args.append("--no-mcp")
+    args.extend(["--extension", str(Path(__file__).with_name("pi_extension.js")),
+                 "--no-skills", "--no-prompt-templates", "--no-context-files",
+                 "--no-themes", "--thinking", "off", "--tools",
+                 "read,bash,edit,write" + (",tool_search" if mcp else ""),
+                 "--provider", "gus-local", "--model", model, "--models", f"gus-local/{model}"])
     if resume:
         args += ["--session", resume]
     return args

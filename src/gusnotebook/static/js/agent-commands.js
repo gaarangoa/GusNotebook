@@ -65,6 +65,7 @@ window.AgentCommands = (() => {
     },
     pi: {
       ...shared,
+      mcp: 'Inspect MCP servers',
       session: 'Show session details',
       settings: 'Open settings',
       thinking: 'Change reasoning level',

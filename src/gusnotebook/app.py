@@ -2422,6 +2422,7 @@ def new_terminal(body):
 
 
 def remove_terminal(sid):
+    runtime().connectors.cancel(sid)
     store.drop_terminal(sid)
     closed = terms.close(sid)
     if closed:
@@ -2715,6 +2716,8 @@ def create_app(config=None):
     application.register_blueprint(git_routes)
     from .account_routes import account_routes
     application.register_blueprint(account_routes)
+    from .connector_routes import connector_routes
+    application.register_blueprint(connector_routes)
     from .project_routes import project_routes
     application.register_blueprint(project_routes)
     from .agent_session_routes import agent_session_routes
@@ -2777,7 +2780,13 @@ def main(argv=None):
     import logging
     import signal
     import webbrowser
-    from werkzeug.serving import make_server
+    from werkzeug.serving import make_server, WSGIRequestHandler
+
+    class NotebookRequestHandler(WSGIRequestHandler):
+        def log_request(self, code="-", size="-"):
+            # OAuth callbacks carry a single-use code and state in the query.
+            if "/connectors/callback/" not in getattr(self, "path", ""):
+                super().log_request(code, size)
     from .persistence import atomic_write
     from . import tunnels
 
@@ -2844,7 +2853,8 @@ def main(argv=None):
         link_host = "[" + link_host + "]"
     # Reserve the port before opening documents or pruning persistent sessions.
     # A second launch on an occupied port must leave the live server's state alone.
-    server = make_server(args.host, args.port, lambda _env, _start: (), threaded=True)
+    server = make_server(args.host, args.port, lambda _env, _start: (), threaded=True,
+                         request_handler=NotebookRequestHandler)
     base = f"http://{link_host}:{server.server_port}"
     internal_base = f"http://127.0.0.1:{server.server_port}" if args.tunnel else base
     tunnel = None

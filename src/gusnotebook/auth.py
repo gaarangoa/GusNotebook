@@ -32,12 +32,15 @@ def install(app):
             return jsonify(error="Requests must come from this app's origin"), 403
         # The local tunnel picker opens a separate remote workspace origin.
         # Permit its top-level landing page; control APIs still require same origin.
-        landing = (request.method == "GET" and request.path == "/"
+        # The OAuth return page contains no workspace data. It sends the
+        # one-time code to the initiating tab for an authenticated POST.
+        callback = request.endpoint == "connectors.callback" and request.method == "GET"
+        landing = (request.method == "GET" and (request.path == "/" or callback)
                    and request.headers.get("Sec-Fetch-Mode") == "navigate"
                    and request.headers.get("Sec-Fetch-Dest") == "document")
         if request.headers.get("Sec-Fetch-Site") in {"cross-site", "same-site"} and not landing:
             return jsonify(error="Requests must come from this app's origin"), 403
-        if request.endpoint == "static":
+        if request.endpoint == "static" or callback:
             return None
         if request.path == "/" or request.path == "/auth":
             return None

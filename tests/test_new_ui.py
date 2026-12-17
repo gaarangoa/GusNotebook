@@ -2055,7 +2055,7 @@ def main():
                sorted(p.name for p in (pkg_dir / "static" / "js").glob("*.js"))],
               [True, ["accessibility.js", "accounts.js", "actions.js", "agent-chat.js", "agent-commands.js", "agent-session-folders.js",
                       "agent-sessions.js", "appearance.js", "auth.js", "browser.js", "cells.js",
-                      "comment-ranges.js", "core.js", "editor.js", "environments.js", "events.js", "git.js", "gspy-editor.js",
+                      "comment-ranges.js", "connectors.js", "core.js", "editor.js", "environments.js", "events.js", "git.js", "gspy-editor.js",
                       "gspy.js", "history.js", "icons.js", "json-view.js", "layout.js", "markdown.js",
                       "markup-view.js", "mermaid.js", "panels.js", "projects.js", "selection-comments.js", "tabular.js",
                       "terminal-clipboard.js", "terminal-compact.js", "terminals.js", "timeline.js", "tunnels.js"]])

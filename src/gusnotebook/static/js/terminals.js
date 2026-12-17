@@ -205,6 +205,7 @@ function renderTermTabs() {
   for (const item of terms) item.updateInput?.();
   syncChatControls();
   window.AgentChat?.sync();
+  window.Connectors?.sync();
 }
 
 /** The server infers project context from this directory, never the active tab. */

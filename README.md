@@ -119,6 +119,46 @@ project logs, saved agent conversations, change recordings, and local Git commit
 It can only show what those sources retained. A change observed during a recording
 doesn't establish who made it. Use **Change history** to undo recorded changes.
 
+## MCP connectors
+
+1. Open **Connectors** in the left sidebar and click **Add**.
+2. Paste a Streamable HTTP endpoint, confirm the suggested name and click
+   **Connect**. If you only have a setup page, select an agent under **Setup**
+   and click **Send to chat**. Review its proposed endpoint or local command
+   before clicking **Register**. Keep secrets out of links and chat messages.
+3. If the connector needs authentication, click **Sign in** in the sidebar
+   and approve access on the provider's site. For a bearer token, click
+   **Use token** and paste it in the masked field. Use HTTPS or localhost
+   for both GusNotebook and the MCP server.
+4. Once connected, start or resume a Codex, Claude or Pi chat. All three
+   share the registration and sign-in across workspaces on that computer.
+   Running agents keep their launch configuration. A tunnel uses the remote
+   computer's library.
+
+**Verified** means the endpoint answered initialization and, if it offers
+tools, tool discovery. **Connected** means that check passed with credentials.
+Individual tools may need additional permissions. Local stdio commands show
+**Registered** and run with your account permissions when an agent loads
+them. They use their own authentication.
+
+GusNotebook supports [MCP OAuth](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)
+with PKCE and dynamic public client registration. If the provider requires
+a pre-registered public client, use the redirect URL shown in Connectors and
+enter the client ID. GusNotebook refreshes access tokens when the provider
+issues a refresh token.
+
+Saved credentials live in owner-only files under `connector-credentials/` in
+GusNotebook's state directory. These files are unencrypted. Protect the
+directory and its backups. Agents access signed-in servers through a local
+relay. **Disable** keeps credentials, **Sign out** deletes the saved credentials
+and **Remove** deletes both the credentials and registration. Revoke the
+provider's grant on its site if needed.
+
+The setup agent uses `gusnb connector propose` with the current chat's setup
+ID. The CLI can also show registered names with `gusnb connector list`.
+GusNotebook passes approved servers to Codex and Claude at launch and writes
+them into its private Pi agent directory. Server IDs start with `gusnb_`.
+
 ## Pi with local or network models
 
 1. Install the [Pi CLI](https://pi.dev/) on the computer running GusNotebook.
@@ -146,8 +186,9 @@ model and context size apply to new terminals across workspaces. The optional
 key is held in memory for that URL until GusNotebook stops.
 
 GusNotebook launches Pi in offline mode to skip background downloads. It
-loads only the notebook extension and four tools (`read`, `bash`, `edit` and
-`write`). Claude, Codex and Pi share a small prompt. GusNotebook adds a
+loads the notebook extension and four tools (`read`, `bash`, `edit` and
+`write`). With connectors enabled it also loads MCP and tool search so Pi
+can discover tools on demand. Claude, Codex and Pi share a small prompt. GusNotebook adds a
 short list of enabled skills, a brief project reminder when linked, and up
 to 512 characters from the focused cell or selection. Cell outputs, source
 catalogs and detailed project rules stay out of the automatic prompt.

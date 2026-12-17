@@ -12,7 +12,8 @@ import threading
 import nbformat
 from playwright.sync_api import expect, sync_playwright
 
-from test_terminal_clipboard_ui import RECEIVER
+from test_connectors import serve
+from test_terminal_clipboard_ui import RECEIVER, eventually
 from ui_server import authenticate_browser, launch_browser, rerun_isolated
 
 
@@ -39,7 +40,13 @@ class ModelServer(BaseHTTPRequestHandler):
         parts = ['Local ', 'answer 1'] if len(self.server.prompts) == 1 else [answer]
         events = [(dict(role='assistant', content=part), None) for part in parts] + [({}, 'stop')]
         last = body['messages'][-1]
-        if last['role'] == 'tool':
+        if 'Find the research connector' in str(body['messages']) and len(self.server.prompts) in (8, 9):
+            find = len(self.server.prompts) == 8
+            tool = dict(name='tool_search' if find else 'mcp__gusnb_demo__hello',
+                        arguments=json.dumps({'query':'hello'} if find else {}))
+            call = dict(index=0, id='call_mcp_' + str(len(self.server.prompts)), type='function', function=tool)
+            events = [(dict(role='assistant', tool_calls=[call]), None), ({}, 'tool_calls')]
+        elif last['role'] == 'tool':
             self.server.release_tool.wait(12)
         elif 'Read the progress fixture' in str(last['content']):
             read = dict(name='read', arguments=json.dumps(dict(path='progress.txt')))
@@ -234,6 +241,31 @@ def main():
         expect(replies.last).to_contain_text('Local answer 7', timeout=12000)
         expect(progress).to_be_hidden()
         expect(page.locator('.term-host.on .chat-messages')).not_to_contain_text('Reading progress.txt')
+        # A new Pi chat discovers a registered MCP server without receiving its tool schemas.
+        mcp = serve()
+        try:
+            endpoint = mcp.url + '/auth'
+            page.evaluate("""url => api('/api/connectors', {method:'POST',body:JSON.stringify({name:'demo',url})})""", endpoint)
+            page.evaluate("""url => api('/api/connectors/demo/auth', {method:'POST',
+                          body:JSON.stringify({action:'token',url,token:'test-key'})})""", endpoint)
+            mcp.requests.clear()
+            page.click('#new-chat')
+            page.click('#agent-menu [data-action=new][data-kind=pi]')
+            page.wait_for_function("activeAgentTerm()?.piReady && !activeAgentTerm().conversation.messages.length")
+            eventually(lambda: any(method == 'tools/list' for _, method, _ in mcp.requests))
+            draft.fill('Find the research connector')
+            draft.press('Enter')
+            expect(replies.last).to_contain_text('Local answer 10', timeout=12000)
+            tools = [tool['function']['name'] for tool in server.prompts[7]['tools']]
+            assert 'tool_search' in tools and 'mcp__gusnb_demo__hello' not in tools, tools
+            assert 'gusnb_demo' in json.dumps(server.prompts[7]['messages'])
+            assert 'mcp__gusnb_demo__hello' in json.dumps(server.prompts[8]['tools'])
+            assert 'Hello from the connector' in json.dumps(server.prompts[9]['messages'])
+            assert any(method == 'tools/call' and auth == 'Bearer test-key' for _, method, auth in mcp.requests)
+            assert 'test-key' not in json.dumps(server.prompts)
+        finally:
+            mcp.shutdown()
+            mcp.server_close()
         browser.close()
         server.shutdown()
     print('PASS: Pi discovery, first submission, focused cell, live skills, resume and the terminal message box')

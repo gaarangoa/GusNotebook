@@ -306,6 +306,19 @@ def cmd_skill(args):
         print(f"More available with --offset {page['next_offset']}")
 
 
+def cmd_connector(args):
+    if args.action == "list":
+        for item in call("/api/connectors")["connectors"]:
+            status = item["status"] if item["enabled"] else "disabled"
+            print(item["name"], status)
+        return
+    response = call("/api/connectors/propose", "POST", {
+        "id": args.request, "name": args.name, "url": args.url,
+        "stdio": args.stdio, "bearer": args.bearer,
+    })
+    print(response["status"])
+
+
 def cmd_here(args):
     """The cell or visual document range the user is on — read or replace it.
 
@@ -629,6 +642,17 @@ def main():
     skill.add_argument("id", nargs="?")
     skill.add_argument("--offset", type=int, default=0)
     skill.set_defaults(fn=cmd_skill)
+
+    connector = sub.add_parser("connector", help="list MCP servers or propose one for chat review")
+    connector.set_defaults(fn=cmd_connector)
+    actions = connector.add_subparsers(dest="action", required=True)
+    actions.add_parser("list", help="list registered servers and their status")
+    proposed = actions.add_parser("propose", help="send a proposal to the chat that requested setup")
+    proposed.add_argument("request", help="setup ID from the chat")
+    proposed.add_argument("name", help="short lowercase name, e.g. research-docs")
+    proposed.add_argument("url", nargs="?", help="Streamable HTTP endpoint without credentials")
+    proposed.add_argument("--bearer", action="store_true", help="require a bearer token in Connectors or GUSNB_MCP_<NAME>_TOKEN")
+    proposed.add_argument("--stdio", nargs=argparse.REMAINDER, help="executable and arguments, without credentials")
 
     h = sub.add_parser(
         "here", help="the current cell or selected HTML/SVG region: read or replace")

@@ -36,7 +36,7 @@ import termios
 import threading
 from collections import deque
 
-from . import bus, environments, pi_agent, shell_startup
+from . import bus, connectors, environments, pi_agent, shell_startup
 from .agent_sessions import LiveChat
 
 # Scrollback kept per session so a reattaching client sees recent history.
@@ -272,9 +272,20 @@ def command_for(kind, instructions=None, restrictions=None, resume=None):
             raise ValueError("Invalid agent session to resume")
     if kind == "shell":
         return list(SHELL_COMMAND)
+    from flask import current_app, has_app_context
+    state = current_app.extensions.get("gusnotebook") if has_app_context() else None
+    provider = kind or "claude"
+    servers = state.connectors.servers(provider) if state else {}
+    mcp = connectors.launch_args(provider, servers)
     if kind == "pi":
         from . import llm
-        args = pi_agent.command(llm.load_settings(), resume)
+        args = pi_agent.command(llm.load_settings(), resume, mcp=bool(servers))
+        if servers:
+            # Pi can expose tool_search without listing the connected names in
+            # its first model request. Keep the lookup hint short even on LAN models.
+            names = ", ".join(servers)
+            hint = "MCP via tool_search: " + (names if len(names) <= 220 else "list servers with `gusnb connector list`.")
+            instructions = "\n".join(filter(None, (instructions, hint)))
         prompt = system_prompt_file(instructions)
         if prompt:
             args += ["--append-system-prompt", prompt]
@@ -282,8 +293,8 @@ def command_for(kind, instructions=None, restrictions=None, resume=None):
     if kind == "codex":
         if not shutil.which(CODEX_COMMAND[0]):
             raise ValueError("Codex CLI is not installed or is not on PATH")
-        return list(CODEX_COMMAND) + codex_args(instructions) + (["resume", resume] if resume else [])
-    return list(CLAUDE_COMMAND) + claude_args(instructions, restrictions) + (["--resume", resume] if resume else [])
+        return list(CODEX_COMMAND) + codex_args(instructions) + mcp + (["resume", resume] if resume else [])
+    return list(CLAUDE_COMMAND) + claude_args(instructions, restrictions) + mcp + (["--resume", resume] if resume else [])
 
 
 def standing_instructions(extra=None, restrictions=None):
@@ -630,6 +641,8 @@ class Session:
         from flask import current_app, has_app_context
         if has_app_context() and "gusnotebook" in current_app.extensions:
             child_env = current_app.extensions["gusnotebook"].git.auth.environment(child_env)
+            if self.kind in AGENT_KINDS:
+                child_env.update(current_app.extensions["gusnotebook"].connectors.environment())
         child_env.setdefault("COLORTERM", "truecolor")
         if not child_env.get("NO_COLOR"):
             child_env.setdefault("CLICOLOR", "1")

@@ -2507,3 +2507,69 @@ button:disabled { opacity: .55; cursor: default; }
   #selection-comment button { min-height: 38px; }
   .comment-dismiss { width: 24px; height: 24px; }
 }
+
+/* MCP connectors share the rail, compact list and chat typography. */
+#connector-new {
+  display: inline-flex; gap: 3px; align-items: center; color: var(--accent);
+  background: var(--accent-soft); padding-inline: 7px;
+}
+.connector-body { overflow: auto; min-height: 0; line-height: 1.45; font-size: var(--ui-size); }
+#connector-form { display: grid; gap: 6px; padding: 12px; border-bottom: 1px solid var(--border); }
+#connector-form label { font-weight: 500; color: var(--secondary); }
+#connector-form label:not(:first-child) { margin-top: 5px; }
+.connector-body input, #connector-form select {
+  width: 100%; min-width: 0; background: var(--panel); color: var(--text); font: inherit;
+  padding: 7px; border-radius: 6px; border: 1px solid var(--border-strong);
+}
+.connector-body small, .connector-detail p, .connector-review p {
+  font-size: var(--small-size); color: var(--muted); overflow-wrap: anywhere;
+}
+.connector-actions { display: flex; align-items: center; justify-content: flex-end; gap: 5px; flex-wrap: wrap; margin-top: 8px; }
+.connector-actions button { padding: 4px 8px; min-height: 27px; }
+.connector-actions button[disabled] { opacity: .6; cursor: wait; }
+.connector-actions button[data-action="remove"] { margin-left: auto; }
+.connector-actions button[data-action="remove"]:hover { color: var(--red); }
+#connector-error { margin: 12px; }
+#connector-error, .connector-review [role="alert"] { color: var(--red); overflow-wrap: anywhere; }
+.connector-empty { text-align: center; padding: 25px 18px 18px; border-bottom: 1px solid var(--border); }
+.connector-empty .icon { display: block; width: 23px; height: 23px; margin: 0 auto 9px; color: var(--muted); }
+.connector-empty p { color: var(--muted); margin: 4px 0; }
+#connector-form:not([hidden]) ~ #connector-list .connector-empty { display: none; }
+.connector-item { border-bottom: 1px solid var(--border); }
+.connector-item summary { display: flex; align-items: center; gap: 9px; padding: 9px 12px; cursor: pointer; list-style: none; }
+.connector-item summary::-webkit-details-marker { display: none; }
+.connector-item summary:hover { background: var(--hover); }
+.connector-item summary span { display: grid; min-width: 0; flex: 1; }
+.connector-item summary strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
+.connector-item summary .icon { color: var(--muted); }
+.connector-item[open] summary .icon:last-child { transform: rotate(180deg); }
+.connector-detail { padding: 0 12px 10px; }
+.connector-item.connected summary .icon:first-child { color: var(--green); }
+.connector-detail > .connector-actions { justify-content: flex-start; }
+.connector-detail > .connector-actions button { padding-inline: 6px; }
+.connector-auth { margin: 9px 0; }
+.connector-auth small:empty { display: none; }
+.connector-auth button[disabled]:not(.primary) { display: none; }
+.connector-auth form { display: grid; gap: 6px; padding-top: 7px; }
+.connector-auth .connector-actions { justify-content: flex-start; }
+.connector-auth form .connector-actions { justify-content: flex-end; margin-top: 0; }
+.connector-detail p:empty { display: none; }
+.connector-detail code, .connector-review code {
+  display: block; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--secondary);
+  font: var(--small-size)/1.5 var(--mono); padding: 7px; background: var(--surface); border-radius: 5px;
+}
+.connector-pending {
+  display: block; width: calc(100% - 20px); padding: 7px; margin: 10px; cursor: pointer;
+  text-align: left; color: var(--accent); background: var(--accent-soft); border: 0; border-radius: 6px;
+  font: inherit; overflow-wrap: anywhere;
+}
+.connector-review, .connector-result {
+  max-width: 740px; margin: 8px auto; padding: 10px; color: var(--text); border: 1px solid var(--border-strong);
+  border-radius: 10px; background: var(--panel); overflow-wrap: anywhere;
+}
+.connector-review strong { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+.connector-review strong .icon { color: var(--accent); }
+.connector-review p { margin: 6px 0; }
+.connector-result { background: var(--accent-soft); border: none; }
+.phone-layout .connector-body :is(input, select) { font-size: 16px; }
+.phone-layout .connector-actions button { min-height: 38px; }
