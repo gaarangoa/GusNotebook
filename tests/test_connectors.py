@@ -390,16 +390,34 @@ class ConnectorTests(unittest.TestCase):
         self.assertNotIn(b'test-key', page.data)
         self.assertEqual(anonymous.get('/api/connectors').status_code, 401)
 
-    def invoke(self, name, provider='codex', **args):
+    def invoke(self, name, provider='codex', terminal_id=None, **args):
         library = self.runtime.connectors
         config = library.servers(provider)['gusnb_demo']
-        token = next(iter(library.environment(provider).values()))
+        token = next(iter(library.environment(provider, terminal_id=terminal_id).values()))
         body = dict(jsonrpc='2.0', id=2, method='tools/call', params=dict(name=name, arguments=args))
         req = Request(config['url'], json.dumps(body).encode(),
                       headers={'Authorization':'Bearer ' + token, 'Content-Type':'application/json'})
         with urlopen(req, timeout=4) as response:
             response.read()
         return req
+
+    def test_data_selection_blocks_only_the_restricted_turn(self):
+        self.register(url=self.mcp.url + '/mcp')
+        session = self.runtime.store.current()
+        path = str(self.root / 'study.ipynb')
+        self.runtime.store.add_tab(path, session.id)
+        self.runtime.store.set_document_data(session.id, path, [dict(path=str(self.root), folder=True)])
+        self.runtime.connectors.relay.terminal_for = self.runtime.terms.get
+        self.chat.document_turn = ('previous', None, [])
+        self.invoke('allowed', terminal_id=self.terminal)
+        self.chat.document_turn = ('current', path, session.document_data[path])
+        self.runtime.store.set_document_data(session.id, path, [])
+        with self.assertRaises(HTTPError) as denied:
+            self.invoke('denied', terminal_id=self.terminal)
+        self.assertEqual(denied.exception.code, 403)
+        self.chat.document_turn = None
+        self.invoke('allowed', terminal_id=self.terminal)
+        self.assertEqual(len([r for r in self.mcp.requests if r[1] == 'tools/call']), 2)
 
     def test_forbidden_tool_and_discovery_preserve_working_grants(self):
         url = self.mcp.url + '/auth'
@@ -512,11 +530,20 @@ class ConnectorTests(unittest.TestCase):
         child = subprocess.Popen([config['command'], *config['args']], stdin=subprocess.PIPE,
                                  stdout=subprocess.PIPE, env={**os.environ, **lib.environment('claude')})
         try:
-            for method in ('tools/list', 'tools/call'):
+            session = self.runtime.store.current()
+            path = str(self.root / 'study.ipynb')
+            self.runtime.store.add_tab(path, session.id)
+            self.runtime.store.set_document_data(session.id, path, [dict(path=str(self.root), folder=True)])
+            for method in ('tools/list', 'tools/call', 'tools/call'):
                 child.stdin.write(json.dumps(dict(jsonrpc='2.0', id=1, method=method,
                                        params={'name':'samples','arguments':{'study':'study-a'}})).encode() + b'\n')
                 child.stdin.flush()
-                self.assertEqual(json.loads(child.stdout.readline())['result']['version'], 'v1')
+                message = json.loads(child.stdout.readline())
+                if method == 'tools/call' and session.document_data:
+                    self.assertIn('denied', message['error']['message'])
+                    self.runtime.store.set_document_data(session.id, path, [])
+                else:
+                    self.assertEqual(message['result']['version'], 'v1')
         finally:
             child.stdin.close()
             child.wait(timeout=5)

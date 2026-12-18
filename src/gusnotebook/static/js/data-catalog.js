@@ -9,6 +9,9 @@ window.DataCatalog = (() => {
   const key = (id, path) => id + '/' + path;
   const source = id => sources.find(s => s.id === id);
   const preferred = () => sources.find(s => s.default);
+  const cloud = row => row?.kind === 's3';
+  const bucket = () => el('kind').value !== 'local';
+  let transfer, cursor;
   let sources = [], selected, folder = '', files = [], editing, event, serial = 0, timer;
 
   function error(message = '') {
@@ -30,11 +33,12 @@ window.DataCatalog = (() => {
     ++serial;
     clearTimeout(timer);
     el('back').classList.remove('on');
-    event = null;
+    event = transfer = null;
     syncModals();
   }
 
   async function open(retrieval = null) {
+    transfer = null;
     event = retrieval;
     if (event && event.session !== currentSession) {
       flash('Switch to the original session to save this result.');
@@ -66,7 +70,8 @@ window.DataCatalog = (() => {
       if (ticket !== serial) return;
       sources = result.sources;
       children.clear();
-      if (event) return exportForm(id);
+      el('find').hidden = !sources.some(cloud);
+      if (event || transfer) return exportForm(id);
       view('browser', 'Data catalog');
       const row = source(id) || source(selected) || preferred() || sources[0];
       if (!row) {
@@ -75,7 +80,7 @@ window.DataCatalog = (() => {
         el('files').replaceChildren();
         el('table').hidden = el('more').hidden = el('details').hidden = el('toolbar').hidden = true;
         el('content').hidden = false;
-        el('status').textContent = 'Add a local folder or mounted drive to browse your data.';
+        el('status').textContent = 'Add a local folder, mounted drive or S3 bucket to browse your data.';
         el('add').focus();
         return;
       }
@@ -91,20 +96,72 @@ window.DataCatalog = (() => {
     el('path').value = row?.path || '';
     el('path').readOnly = !!row;
     el('name').value = row?.name || '';
-    el('browse').hidden = !!row;
+    el('kind').disabled = !!row || transfer?.direction === 'download';
+    el('kind').value = cloud(row) ? row.endpoint ? 'compatible' : 's3' : transfer?.direction === 'upload' ? 's3' : 'local';
+    el('kind').querySelector('option[value="local"]').disabled = transfer?.direction === 'upload';
+    el('region').value = row?.region || '';
+    el('endpoint').value = row?.endpoint || '';
+    el('endpoint').readOnly = !!row;
     el('remove').hidden = !row;
     el('apply').textContent = row ? 'Save' : 'Add source';
-    el('writable').checked = row ? row.writable : !!event || !preferred();
-    el('default').checked = !!row?.default;
-    checkMode();
+    configure();
     el(row ? 'name' : 'path').focus();
+  }
+
+  async function configure() {
+    const ticket = ++serial, custom = el('kind').value === 'compatible';
+    error();
+    el('connection').textContent = '';
+    el('browse').hidden = bucket() || !!editing;
+    el('cloud').hidden = !bucket();
+    el('path-label').textContent = bucket() ? 'Bucket or prefix' : 'Folder on this computer';
+    el('path').placeholder = bucket() ? 's3://my-bucket/research/' : '/path/to/data';
+    el('endpoint').parentElement.hidden = !custom;
+    el('endpoint').disabled = !custom;
+    el('endpoint').required = custom;
+    el('profile').required = custom;
+    el('writable').checked = editing ? editing.writable : !bucket() && (!!event || !!transfer || !preferred());
+    el('default').checked = !!editing?.default;
+    checkMode();
+    if (!bucket()) return;
+    const dropdown = el('profile');
+    dropdown.replaceChildren(new Option(custom ? 'Select a profile' : 'Default credentials', ''));
+    if (editing?.profile) dropdown.add(new Option(editing.profile, editing.profile, true, true));
+    try {
+      const result = await get('profiles');
+      if (serial !== ticket) return;
+      for (const profile of result.profiles) {
+        if (profile !== editing?.profile) dropdown.add(new Option(profile, profile));
+      }
+      if (custom && !result.profiles.length && !editing) error('Configure a dedicated AWS profile on this computer for this endpoint.');
+    } catch (err) { if (ticket === serial) error(errText(err)); }
   }
 
   function checkMode() {
     const writable = el('writable').checked;
-    const required = !preferred() || editing?.default;
+    const required = !bucket() && (!preferred() || editing?.default);
     el('default').disabled = !writable || !!required;
     el('default').checked = writable && (required || el('default').checked);
+  }
+
+  function settings() {
+    return {kind:bucket() ? 's3' : 'local', path:el('path').value, name:el('name').value,
+      writable:el('writable').checked, default:el('default').checked, profile:el('profile').value,
+      region:el('region').value, endpoint:el('kind').value === 'compatible' ? el('endpoint').value : ''};
+  }
+
+  async function testConnection() {
+    if (!el('source').reportValidity()) return;
+    const ticket = serial, data = settings();
+    el('check').disabled = true;
+    el('connection').textContent = 'Checking…';
+    error();
+    try {
+      await post('check', data);
+      if (ticket === serial && JSON.stringify(data) === JSON.stringify(settings())) el('connection').textContent = 'Connected';
+    } catch (err) {
+      if (ticket === serial) { el('connection').textContent = ''; error(errText(err)); }
+    } finally { el('check').disabled = false; }
   }
 
   async function manage(remove = false) {
@@ -112,20 +169,25 @@ window.DataCatalog = (() => {
     const ticket = ++serial;
     el('apply').disabled = el('remove').disabled = true;
     try {
-      const row = await post('sources', {action: remove ? 'remove' : editing ? 'edit' : 'add',
-        id:editing?.id, path:el('path').value, name:el('name').value, writable:el('writable').checked,
-        default:el('default').checked});
+      const row = await post('sources', {...settings(), action:remove ? 'remove' : editing ? 'edit' : 'add', id:editing?.id});
       if (ticket === serial) await refresh(remove ? null : row.id);
     } catch (err) { if (ticket === serial) error(errText(err)); }
     finally { el('apply').disabled = el('remove').disabled = false; }
   }
 
   function exportForm(id) {
-    view('export', 'Save to catalog');
-    const choices = sources.filter(row => row.writable);
-    if (!choices.length) choices.push({id:'', name:'Add a writable folder'});
+    const upload = transfer?.direction === 'upload';
+    const action = transfer ? upload ? 'Upload' : 'Download' : 'Save';
+    view('export', transfer ? action + (upload ? ' to S3' : ' to local folder') : 'Save to catalog');
+    el('save').textContent = action;
+    el('origin').hidden = !transfer;
+    el('origin').textContent = transfer?.absolute || '';
+    el('output-label').textContent = transfer ? 'File name or relative path' : 'JSON file';
+    const choices = sources.filter(row => row.writable && (!transfer || cloud(row) === upload));
+    const first = choices.find(row => row.id === id) || choices.find(row => row.default) || choices[0];
+    if (!choices.length) choices.push({id:'', name:upload ? 'Add a writable bucket' : 'Add a writable folder'});
     el('destination').replaceChildren(...choices.map(row => new Option(row.name, row.id)));
-    el('destination').value = source(id)?.writable ? id : preferred()?.id || '';
+    el('destination').value = first?.id || '';
     preview();
     el(el('save').disabled ? 'new' : 'filename').focus();
   }
@@ -137,16 +199,30 @@ window.DataCatalog = (() => {
   }
 
   async function save() {
-    const ticket = ++serial;
-    if (event.session !== currentSession) return error('Session changed.');
-    el('save').disabled = true;
+    const ticket = ++serial, button = el('save'), label = button.textContent;
+    if ((event || transfer).session !== currentSession) return error('Session changed.');
+    const dest = el('destination').value, filename = el('filename').value;
+    const fields = el('export').querySelectorAll('button, input, select');
+    for (const field of fields) field.disabled = true;
+    button.textContent = transfer ? transfer.direction === 'upload' ? 'Uploading…' : 'Downloading…' : 'Saving…';
+    error();
     try {
-      const saved = await post('save', {retrieval:event.retrievals[0], source:el('destination').value, path:el('filename').value});
-      if (ticket !== serial) return;
-      close();
+      const saved = transfer
+        ? await post('transfer', {source:transfer.source, path:transfer.path, etag:transfer.etag, destination:dest, filename})
+        : await post('save', {retrieval:event.retrievals[0], source:dest, path:filename});
+      if (ticket === serial) {
+        if (transfer) {
+          transfer = null;
+          view('browser', 'Data catalog');
+          select(saved.source, saved.path.split('/').slice(0,-1).join('/'));
+        } else close();
+      }
       flash('Saved ' + saved.absolute);
-    } catch (err) { if (ticket === serial) error(errText(err)); }
-    finally { el('save').disabled = false; }
+    } catch (err) { if (ticket === serial) error(errText(err)); else flash(errText(err)); }
+    finally {
+      for (const field of fields) field.disabled = false;
+      button.textContent = label;
+    }
   }
 
   function drawTree() {
@@ -157,7 +233,7 @@ window.DataCatalog = (() => {
       const button = document.createElement('button');
       const current = selected === row.id && !el('search').value.trim();
       const expanded = current && (!path || folder === path || folder.startsWith(path + '/'));
-      const glyph = !path ? 'database' : expanded ? 'folderOpen' : 'folder';
+      const glyph = path ? expanded ? 'folderOpen' : 'folder' : cloud(row) ? 'cloud' : 'database';
       button.className = 'agent-folder-overview';
       button.title = path || row.path + (row.writable ? '' : ' · Read-only');
       button.setAttribute('aria-pressed', current && folder === path);
@@ -214,6 +290,7 @@ window.DataCatalog = (() => {
     showList();
     if (!more) {
       files = [];
+      cursor = '';
       el('files').replaceChildren();
       el('content').scrollTop = 0;
       el('table').hidden = true;
@@ -222,8 +299,10 @@ window.DataCatalog = (() => {
     el('more').hidden = true;
     el('status').textContent = 'Loading…';
     try {
-      const response = await get('list', q ? {q, offset:files.length} : {source:selected, path:folder, offset:files.length});
+      const params = q ? {q, offset:files.length} : {source:selected, path:folder, offset:files.length, cursor};
+      const response = await get('list', params);
       if (ticket !== serial) return;
+      cursor = response.cursor || '';
       files.push(...response.items);
       if (!q) {
         children.set(key(selected, folder), files.filter(f => f.folder));
@@ -241,7 +320,7 @@ window.DataCatalog = (() => {
         tr.insertCell().append(name);
         tr.insertCell().textContent = item.folder ? 'Folder' : item.name.includes('.') ? item.name.split('.').pop().toUpperCase() : 'File';
         tr.insertCell().textContent = fmtSize(item.size);
-        tr.insertCell().textContent = new Date(item.modified * 1000).toLocaleDateString(undefined, {dateStyle:'medium'});
+        tr.insertCell().textContent = item.modified == null ? '' : new Date(item.modified * 1000).toLocaleDateString(undefined, {dateStyle:'medium'});
       }
       el('more').hidden = !response.more;
       el('status').textContent = [
@@ -266,14 +345,18 @@ window.DataCatalog = (() => {
     try {
       const file = await get('info', {source:item.source, path:item.path});
       if (ticket !== serial) return;
-      const meta = file.retrieval;
+      const meta = file.retrieval, remote = cloud(source(item.source));
+      const direction = remote ? 'download' : 'upload';
+      const copyLabel = remote ? 'Copy S3 URI' : 'Copy path';
+      const canTransfer = remote || sources.some(s => cloud(s) && s.writable);
       const props = [['Size', file.size.toLocaleString() + ' bytes'], ['Modified', stamp(file.modified)],
-        ['Registered', file.registered && stamp(file.registered)], ['Note', file.note],
+        ['Object version', file.version], ['ETag', file.etag], ['Registered', file.registered && stamp(file.registered)], ['Note', file.note],
         ['Rows', file.rows?.toLocaleString()], ['Columns', file.column_count], ['Schema', file.schema_error],
         ['Connector', meta?.connector], ['Tool', meta?.tool], ['Dataset', meta?.dataset], ['Version', meta?.version],
         ['Retrieved', meta && stamp(meta.at)], ['SHA-256', meta?.sha256]];
-      el('info').innerHTML = '<div class="dc-inline"><h3>' + html(file.name) + '</h3>' +
-        '<button class="strip-new" id="catalog-copy" aria-label="Copy path" title="Copy path">' + icon('copy') + '</button>' +
+      el('info').innerHTML = '<div class="dc-inline dc-actions"><h3>' + html(file.name) + '</h3>' +
+        '<button class="strip-new" id="catalog-copy" aria-label="' + copyLabel + '" title="' + copyLabel + '">' + icon('copy') + '</button>' +
+        (canTransfer ? '<button class="tb" id="catalog-transfer">' + icon(direction) + (remote ? 'Download' : 'Upload') + '</button>' : '') +
         '<button class="tb" id="catalog-insert">' + icon('notebook') + 'Insert into notebook</button></div>' +
         '<p>' + html(file.absolute) + '</p>' +
         (file.changed ? '<p>The file has changed since registration.</p>' : '') +
@@ -281,7 +364,12 @@ window.DataCatalog = (() => {
         (meta ? '<details><summary>Original query</summary><pre>' + html(JSON.stringify(meta.arguments, null, 2)) + '</pre></details>' : '') +
         (file.columns ? '<h3>Schema</h3><dl>' + file.columns.map(c => '<dt>' + html(c.name) + '</dt><dd>' + html(c.type) + '</dd>').join('') +
           '</dl>' + (file.columns.length < file.column_count ? 'Showing the first 100 columns.' : '') : '');
-      el('copy').onclick = () => copyText(file.absolute, 'Path copied');
+      el('copy').onclick = () => copyText(file.absolute, remote ? 'S3 URI copied' : 'Path copied');
+      if (canTransfer) el('transfer').onclick = () => {
+        transfer = {source:file.source, path:file.path, absolute:file.absolute, etag:file.etag, direction, session:currentSession};
+        el('filename').value = file.name;
+        exportForm();
+      };
       el('insert').onclick = () => insert(item, ticket);
     } catch (err) { if (ticket === serial) { el('info').textContent = ''; error(errText(err)); } }
   }
@@ -306,19 +394,26 @@ window.DataCatalog = (() => {
 
   function escape() {
     if (!el('source').hidden) {
-      if (event) exportForm();
+      if (event || transfer) exportForm();
       else {
         view('browser', 'Data catalog');
         if (selected && !el('details').hidden) showList();
         if (selected && el('status').textContent === 'Loading…') list();
         el('add').focus();
       }
+    } else if (transfer) {
+      transfer = null;
+      view('browser', 'Data catalog');
+      showList();
     } else if (!el('browser').hidden && !el('details').hidden) el('return').click();
     else close();
   }
 
   el('refresh').onclick = () => refresh();
   el('add').onclick = el('new').onclick = () => edit(null);
+  el('kind').onchange = () => { el('path').value = ''; configure(); };
+  el('source').oninput = () => { el('connection').textContent = ''; error(); };
+  el('check').onclick = testConnection;
   el('writable').onchange = checkMode;
   el('browse').onclick = async () => {
     const picked = await openDirPicker(el('path').value || fileState.path, {mode:'directory', title:'Choose data folder'});
@@ -329,7 +424,13 @@ window.DataCatalog = (() => {
   el('source').onsubmit = e => { e.preventDefault(); manage(); };
   el('export').onsubmit = e => { e.preventDefault(); save(); };
   el('destination').onchange = el('filename').oninput = preview;
-  el('search').oninput = () => { ++serial; clearTimeout(timer); timer = setTimeout(() => list(), 320); };
+  el('search').oninput = () => {
+    ++serial;
+    clearTimeout(timer);
+    if (el('find').hidden || !el('search').value.trim()) timer = setTimeout(() => list(), 320);
+  };
+  el('find').onclick = () => { clearTimeout(timer); list(); };
+  el('search').onkeydown = e => { if (e.key === 'Enter') el('find').click(); };
   el('more').onclick = () => list(true);
   return {open, close, escape};
 })();

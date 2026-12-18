@@ -42,6 +42,7 @@ class Runtime:
         self.projects = ProjectManager(paths.state("projects"), publish=self.bus.publish)
         self.agent_sessions = AgentSessions(paths.state("agent-sessions.json"))
         self.connectors = Connectors(paths.state("connectors.json"), self.bus.publish, self.store)
+        self.connectors.relay.terminal_for = self.terms.get
         self.data_catalog = DataCatalog(paths.state("data-catalog.json"))
         self.tools = ToolInstaller(paths.state("tools"))
         self.git = GitManager(paths.work_dir(), tools_dir=self.tools.directory)

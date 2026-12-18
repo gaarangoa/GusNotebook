@@ -275,9 +275,9 @@ class Connectors:
                 break
         raise ConnectorError("This session no longer has access to the connector.")
 
-    def environment(self, kind, workspace=None):
+    def environment(self, kind, workspace=None, terminal_id=None):
         with self.lock:
-            return {"GUSNB_LINK_" + key.upper(): self.relay.key_for(key, kind)
+            return {"GUSNB_LINK_" + key.upper(): self.relay.key_for(key, kind, terminal_id)
                     for _, key in self._granted(workspace)}
 
     def servers(self, kind, workspace=None):

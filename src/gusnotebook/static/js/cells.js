@@ -470,6 +470,7 @@ function showPdf(t, reload = false) {
 
 /** Show whichever pane the active tab needs, and fill it. */
 function showActive() {
+  window.DocumentData?.sync();
   window.SelectionComments?.sync();
   window.ProjectWorkspace?.sync();
   const t = activeTab();

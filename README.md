@@ -127,7 +127,7 @@ network share or external disk works like any other folder. When using a
 tunnel, add the folder on the remote computer. Each computer keeps its own
 sources and default destination across sessions.
 
-The first folder with **Allow catalog saves** becomes the default. The star
+The first writable local folder becomes the default unless you have selected a bucket. The star
 marks it in the tree. Use **…** beside a source to change the default,
 switch to read-only access or remove the source. Removing a source leaves
 its files in place. These preferences apply to catalog operations. They
@@ -135,7 +135,7 @@ do not change OS permissions, redirect arbitrary Python or shell writes,
 or grant a managed project access through its `data/access.yaml` policy.
 
 Browse folders as they are, or search all sources by name. Search examines
-up to 20,000 entries per request. The browser skips hidden entries and
+up to 20,000 local entries per request. The browser skips hidden entries and
 symbolic links. Select a file to copy its path or **Insert into notebook**.
 The new cell stays unexecuted until you run it. CSV headers and Parquet
 schemas are read on demand. Parquet row counts come from the file metadata.
@@ -168,6 +168,85 @@ Source settings and optional registration records live in
 `data-catalog.json` and `data-receipts/` under the app's state directory.
 The CLI save command uses the default folder. Omitting the filename saves
 under `incoming/` with a unique name based on the retrieval ID.
+
+### Data for a notebook or HTML document
+
+Open **Data** in the document toolbar. The picker starts in the default
+catalog source. Choose files, folders or S3 prefixes across sources, or
+select **Browse this computer** for a local file or folder outside the
+catalog. Checking a folder includes its descendants. Click **Save** to
+apply the selection to the next message. Use **Clear all → Save** to
+restore the usual access.
+
+Selections belong to each document in the current session. GusNotebook
+stores references in its session settings. Picking a file leaves the
+general catalog, notebook contents and exported HTML unchanged.
+
+Claude, Codex and Pi receive the data rule with each request. Inline AI
+also gets the rule when generating a cell. Only the paths are included.
+For large selections the chat agent can look up paths with
+`gusnb data allowed`. Use `gusnb data info PATH` to inspect an input or
+`gusnb data insert PATH` to add a loader cell without executing it.
+
+While a selection applies, GusNotebook filters the agent's catalog,
+narrows managed project inputs and blocks tool calls through its connector
+relay. Existing project permissions still apply. The agent's own tools,
+shell and Python kernel retain their operating system permissions. Use
+filesystem or process isolation when you need a hard access boundary.
+
+### S3 and S3-compatible storage
+
+1. In **Data catalog → Add source**, choose **Amazon S3** or
+   **S3-compatible storage**. Enter a bucket or a prefix such as
+   `s3://research-lake/genomics/`. It appears in the catalog without a
+   system mount or a local sync.
+2. Use the host's default AWS credentials or select a
+   [named AWS profile](https://docs.aws.amazon.com/boto3/latest/guide/credentials.html).
+   For SSO, sign in on the computer running GusNotebook. A compatible service
+   requires an explicit profile and a trusted HTTPS endpoint, such as
+   `https://storage.example.org`. HTTP is supported on loopback for local
+   services. Set a region if your provider requires one. The catalog stores
+   the profile name and connection settings. Access keys stay out of the
+   catalog and generated cells.
+3. Click **Test connection** to check listing access to the selected prefix,
+   then **Add source**. The check makes no writes. Give the profile
+   `s3:ListBucket` for that prefix and `s3:GetObject` for files you need.
+   For a tunnel, both the credentials and downloaded files live on the host.
+4. Buckets start read-only. To upload a local catalog file or export a saved
+   MCP result, grant the profile `s3:PutObject` and enable **Allow catalog
+   saves** on the destination. **Default save location** is a separate opt-in
+   for cloud storage. Catalog permissions apply to the app's operations.
+   Use provider permissions to enforce access for notebooks and shells.
+
+Open a folder to list one page at a time. With a cloud source configured,
+press Enter or click the search icon to search file names. A search checks
+up to five pages of 1,000 objects per S3 source. Listing and reading may
+incur provider charges. File details request metadata and, when applicable,
+byte ranges for a CSV or TSV header (up to 64 KiB) or a Parquet footer
+(up to 2 MiB). Hidden and ambiguous object paths are skipped.
+
+Select an object to copy its URI, **Download** it to a writable local
+source or **Insert into notebook**. The cell uses the selected profile
+when run. Custom kernels need Boto3 plus PyArrow for Parquet or pandas
+for tabular text. Parquet cells create a lazy reader. Use
+`data_genes.read(columns=["gene"])` or `data_genes.iter_batches()`
+for a file named `genes.parquet`. If temporary credentials expire, renew
+the sign-in and run the cell again.
+
+Select a local file and choose **Upload** to send it to a writable bucket.
+Uploads use one [conditional PUT](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html)
+up to 5 GiB. For concurrent writers, use an endpoint that honors
+`If-None-Match`. Removing a source never deletes remote objects.
+
+```sh
+gusnb data list s3://research-lake/genomics/
+gusnb data info s3://research-lake/genomics/genes.parquet
+gusnb data download s3://research-lake/genomics/genes.parquet raw/genes.parquet
+```
+
+The download command uses the default local folder, or the first writable
+local folder if the default is a bucket. The browser lets you pick a
+different local destination before the transfer.
 
 ## MCP connectors
 

@@ -149,6 +149,9 @@ def callback(issuer):
 
 @connector_routes.get("/api/connectors/activity")
 def activity():
+    from .document_data import agent_scope
+    if agent_scope():
+        return jsonify(events=[])
     return jsonify(events=list(state().connectors.history.recent(workspace(), 40)))
 
 
@@ -156,6 +159,9 @@ def activity():
 def import_result(key):
     from .app import doc_key, get_nb
     from .connector_lineage import loader
+    from .document_data import agent_scope, DataDenied
+    if agent_scope():
+        raise DataDenied("Use the data selected for this document.")
     session = workspace()
     target = doc_key()
     if target not in session.tabs or target not in state().notebooks.paths():

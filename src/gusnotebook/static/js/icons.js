@@ -1,5 +1,7 @@
 /* A single local stroke icon set. Names are constants; no user SVG is inserted. */
 const ICON_PATHS = {
+  cloud: '<path d="M6 19a5 5 0 0 1-.85-9.93A7.25 7.25 0 0 1 19.3 11 4.1 4.1 0 0 1 18 19Z"/>',
+  search: '<circle cx="10" cy="10" r="6.8"/><path d="m15 15 6 6"/>',
   database: '<ellipse cx="12" cy="5" rx="8" ry="3.3"/><path d="M4 5v14c0 4.4 16 4.4 16 0V5M4 12c0 4.4 16 4.4 16 0"/>',
   star: '<path d="m12 3 2.8 5.7 6.3.9-4.5 4.5 1 6.2-5.6-3-5.6 3 1-6.2-4.5-4.5 6.3-.9Z"/>',
   plug: '<path d="M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0zM12 18v3M3 8h18"/>',

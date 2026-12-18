@@ -247,6 +247,7 @@
       <button class="tb" onclick="restartKernel()">Restart kernel</button>
       <button class="tb" id="nb-reload" onclick="reloadNotebookFromDisk()">Reload notebook from disk</button>
 
+      <button class="tb doc-data" id="nb-data" aria-haspopup="dialog" onclick="DocumentData.open()"><span data-icon="database"></span><span>Data</span><b hidden></b></button>
       <!-- The kernel badge IS the environment picker: status now, click to switch. -->
       <div class="venv-pick">
         <button class="kernel-badge" id="venv-btn" aria-expanded="false" aria-controls="venv-menu" onclick="toggleVenvMenu(event)"
@@ -290,6 +291,7 @@
         </div>
         <span class="html-live" id="html-live">edit directly · double-click SVG text</span>
         <span class="grow"></span>
+        <button class="files-btn doc-data" id="html-data" aria-haspopup="dialog" onclick="DocumentData.open()" hidden><span data-icon="database"></span><span>Data</span><b hidden></b></button>
         <span id="text-status"></span>
         <button class="files-btn" id="text-reload" onclick="reloadTextFromDisk()"
                 title="Reload this file from disk">Reload</button>
@@ -363,6 +365,32 @@
 
 <button id="panel-backdrop" class="panel-backdrop" hidden aria-label="Close side panel" onclick="closePanelDrawer()"></button>
 
+<div class="modal-back" id="inputs-back" onclick="if(event.target===this) DocumentData.close()">
+  <div class="modal" id="inputs-dialog" role="dialog" aria-modal="true" aria-labelledby="inputs-title">
+    <div class="mhead"><span data-icon="database"></span><span class="grow" id="inputs-title">Data</span>
+      <button class="strip-new" aria-label="Close data selection" onclick="DocumentData.close()"><span data-icon="close"></span></button></div>
+    <div class="mbody">
+      <div class="di-head"><strong id="inputs-count">No data restrictions</strong><button id="inputs-clear" class="strip-new" hidden>Clear all</button></div>
+      <div id="inputs-selected"></div>
+      <div class="di-nav">
+        <select id="inputs-source" aria-label="Data source"></select>
+        <button class="strip-new" id="inputs-up" aria-label="Parent folder" title="Parent folder"><span data-icon="up"></span></button>
+        <input id="inputs-path" aria-label="Folder path" placeholder="Folder path" autocomplete="off">
+        <button class="strip-new" id="inputs-go" aria-label="Go to folder" title="Go to folder"><span data-icon="chevron"></span></button>
+      </div>
+      <div class="di-head"><label><input id="inputs-current" type="checkbox"> Use this folder</label>
+        <input id="inputs-filter" type="search" aria-label="Filter files" placeholder="Filter files…"></div>
+      <div id="inputs-list"></div>
+      <div id="inputs-error" role="alert" hidden></div>
+    </div>
+    <div class="mfoot">
+      <span class="grow" id="inputs-note">Applies to the next agent message. Shell and Python access follow system permissions.</span>
+      <button class="tb" onclick="DocumentData.close()">Cancel</button>
+      <button class="tb primary" id="inputs-save">Save</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal-back" id="catalog-back" onclick="if(event.target===this) DataCatalog.close()">
   <div class="modal" id="catalog-dialog" role="dialog" aria-modal="true" aria-labelledby="catalog-title">
     <div class="mhead">
@@ -377,7 +405,8 @@
       <section id="catalog-main" aria-label="Data files">
         <div id="catalog-toolbar">
           <div id="catalog-location"></div>
-          <input type="search" id="catalog-search" placeholder="Search all sources…" aria-label="Search all sources">
+          <input type="search" id="catalog-search" placeholder="Search all sources…" aria-label="Search all sources" enterkeyhint="search">
+          <button class="strip-new" id="catalog-find" title="Search all sources" aria-label="Search all sources" hidden><span data-icon="search"></span></button>
         </div>
         <div id="catalog-content">
           <table id="catalog-table">
@@ -392,14 +421,30 @@
     </div>
     <form id="catalog-source" hidden>
       <div class="mbody">
+        <div class="field"><label for="catalog-kind">Source type</label>
+          <select id="catalog-kind"><option value="local">Local folder or mounted drive</option><option value="s3">Amazon S3</option><option value="compatible">S3-compatible storage</option></select>
+        </div>
         <div class="field">
-          <label for="catalog-path">Folder on this computer</label>
+          <label for="catalog-path" id="catalog-path-label">Folder on this computer</label>
           <div class="dc-inline"><input type="text" id="catalog-path" placeholder="/path/to/data" required>
             <button type="button" class="tb" id="catalog-browse" title="Browse folders" aria-label="Browse folders"><span data-icon="folderOpen"></span></button>
           </div>
         </div>
         <div class="field"><label for="catalog-name">Display name</label>
           <input type="text" id="catalog-name" maxlength="120" placeholder="Use folder name"></div>
+        <div id="catalog-cloud" hidden>
+          <div class="field"><label for="catalog-endpoint">Endpoint</label>
+            <input type="url" id="catalog-endpoint" placeholder="https://storage.example.com" autocomplete="off">
+          </div>
+          <div class="dc-credentials">
+            <div class="field"><label for="catalog-profile">AWS profile</label>
+              <select id="catalog-profile"></select></div>
+            <div class="field"><label for="catalog-region">Region</label>
+              <input type="text" id="catalog-region" placeholder="Automatic" autocomplete="off"></div>
+          </div>
+          <div class="dc-inline"><button type="button" class="tb" id="catalog-check">Test connection</button>
+            <span id="catalog-connection" role="status"></span></div>
+        </div>
         <label class="dc-inline"><input type="checkbox" id="catalog-writable">Allow catalog saves</label>
         <label class="dc-inline"><input type="checkbox" id="catalog-default">Default save location</label>
       </div>
@@ -410,16 +455,17 @@
     </form>
     <form id="catalog-export" hidden>
       <div class="mbody">
+        <p id="catalog-origin" hidden></p>
         <div class="field"><label for="catalog-destination">Save to</label>
           <div class="dc-inline"><select id="catalog-destination"></select>
             <button type="button" class="tb" id="catalog-new" title="Add source" aria-label="Add source"><span data-icon="plus"></span></button></div>
         </div>
-        <div class="field"><label for="catalog-filename">JSON file</label>
+        <div class="field"><label for="catalog-filename" id="catalog-output-label">JSON file</label>
           <input type="text" id="catalog-filename" required></div>
         <div id="catalog-preview"></div>
       </div>
       <div class="mfoot"><span class="grow"></span>
-        <button type="button" class="tb" onclick="DataCatalog.close()">Cancel</button><button class="tb primary" id="catalog-save">Save</button></div>
+        <button type="button" class="tb" onclick="DataCatalog.escape()">Cancel</button><button class="tb primary" id="catalog-save">Save</button></div>
     </form>
   </div>
 </div>
@@ -957,6 +1003,7 @@ results = pd.read_csv(<span class="sample-string">"data.csv"</span>)</pre><p>Rea
 <script src="{{ BASE_URL }}/static/js/comment-ranges.js"></script>
 <script src="{{ BASE_URL }}/static/js/selection-comments.js"></script>
 <script src="{{ BASE_URL }}/static/js/agent-session-folders.js"></script>
+<script src="{{ BASE_URL }}/static/js/document-data.js"></script>
 <script src="{{ BASE_URL }}/static/js/data-catalog.js"></script>
 <script src="{{ BASE_URL }}/static/js/agent-sessions.js"></script>
 <script src="{{ BASE_URL }}/static/js/history.js"></script>

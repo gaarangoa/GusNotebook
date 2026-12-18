@@ -56,6 +56,9 @@ class Session:
         self.tabs = list(tabs or [])
         self.terminals = list(terminals or [])
         self.active = active
+        # Private per-document inputs survive closing a tab and stay out of
+        # session summaries, notebook metadata and exported reports.
+        self.document_data = {}
         # Standing instructions for agents in this session only, added to the
         # app-wide ones from Settings. A session is a project, and a project's
         # guardrails don't belong to every other project on the machine.
@@ -83,6 +86,7 @@ class Session:
                    d.get("instructions") or "",
                    d.get("restrictions") or {}, d.get("enabled_skills"))
         scope = d.get("connector_scope")
+        session.document_data = d.get("document_data", {})
         if isinstance(scope, str) and len(scope) == 32 and all(c in "0123456789abcdef" for c in scope):
             session.connector_scope = scope
         return session
@@ -123,7 +127,8 @@ class SessionStore:
     def _save(self):
         """Write atomically — a half-written file would lose every session."""
         payload = {"current": self._current, "skill_ids": self._skill_ids,
-                   "sessions": [dict(s.to_json(), connector_scope=s.connector_scope) for s in self._sessions.values()]}
+                   "sessions": [dict(s.to_json(), connector_scope=s.connector_scope, document_data=s.document_data)
+                                for s in self._sessions.values()]}
         tmp = str(self.path) + ".tmp"
         try:
             with open(tmp, "w", encoding="utf-8") as f:
@@ -289,6 +294,21 @@ class SessionStore:
             self._save()
             return s
 
+    def set_document_data(self, sid, path, inputs):
+        with self._lock:
+            s = self._sessions.get(sid)
+            if not s or path not in s.tabs:
+                raise ValueError("Open this document in the current session first.")
+            previous = s.document_data
+            s.document_data = dict(previous)
+            if inputs:
+                s.document_data[path] = inputs
+            else:
+                s.document_data.pop(path, None)
+            if not self._save():
+                s.document_data = previous
+                raise OSError("Unable to save the document's data selection.")
+
     def set_active(self, sid, path):
         """Remember the tab visible in one workspace without changing membership."""
         with self._lock:
@@ -381,6 +401,9 @@ class SessionStore:
             old_path, new_path = str(old_path), str(new_path)
             changed = False
             for s in self._sessions.values():
+                if old_path in s.document_data:
+                    s.document_data[new_path] = s.document_data.pop(old_path)
+                    changed = True
                 if old_path in s.tabs:
                     s.tabs = [new_path if p == old_path else p for p in s.tabs]
                     # If the new path was already present, keep the first copy.

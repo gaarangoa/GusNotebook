@@ -12,13 +12,14 @@ def digest(source):
     return hashlib.sha256(source.encode()).hexdigest()
 
 
-def loader(event, path):
-    # Only local JSON is parsed. Never interpolate returned text as Python.
+def loader(event, path, *, read_code=None):
+    # Only parse JSON after verifying the saved result. Never interpolate returned text as Python.
+    if read_code is None:
+        read_code = f"from pathlib import Path\n_mcp_bytes = Path({str(path)!r}).read_bytes()"
     variable = "mcp_" + re.sub("[^a-z0-9_]", "_", event["connector"]) + "_" + event["id"][-6:]
     code = f"""# Saved MCP result
 import hashlib, json
-from pathlib import Path
-_mcp_bytes = Path({str(path)!r}).read_bytes()
+{read_code}
 if hashlib.sha256(_mcp_bytes).hexdigest() != {event["sha256"]!r}:
     raise ValueError("The saved MCP result has changed")
 {variable} = json.loads(_mcp_bytes)

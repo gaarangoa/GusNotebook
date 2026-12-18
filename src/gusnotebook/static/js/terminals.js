@@ -537,7 +537,11 @@ async function sendPromptToAgent(text, {terminal = promptAgent(active), cwd = nu
   else t.commandPanel?.stop();
   // Codex can absorb Return into a burst of keystrokes. Delimit the paste
   // explicitly for commands as well as messages.
-  t.ws.send('\x1b[200~' + (command ? clean.trimEnd() : clean) + '\x1b[201~\r');
+  if (!command && window.DocumentData?.supported) {
+    t.ws.send(JSON.stringify({type:'agent_prompt', path, text:clean}));
+  } else {
+    t.ws.send('\x1b[200~' + (command ? clean.trimEnd() : clean) + '\x1b[201~\r');
+  }
   // Commands can open interactive pickers and never emit a prompt hook.
   if (!command) {
     if (t.handoff) {

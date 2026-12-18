@@ -9,6 +9,7 @@ from pathlib import Path
 import stat
 
 import yaml
+from flask import has_request_context, request
 
 from .project_files import ProjectError, digest, parent_fd, read_file, write_file
 
@@ -80,6 +81,11 @@ def load(project):
         if not isinstance(values, list) or len(values) > 500:
             raise ProjectError(kind + ' must be a list of at most 500 paths in data/access.yaml')
         result[kind] = list(dict.fromkeys(str(normalize(root, value)) for value in values))
+    if has_request_context() and request.headers.get("X-Terminal-Id"):
+        from .document_data import agent_scope
+        scope = agent_scope()
+        if scope:
+            result = scope.intersect(result)
     result['status'] = 'configured' if result['files'] or result['directories'] else 'empty'
     return result
 

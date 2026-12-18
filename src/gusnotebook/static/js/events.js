@@ -215,6 +215,10 @@ es.onmessage = (e) => {
   // A skill can be added by editing the markdown outside the app, so the list
   // follows the server rather than only what this page did.
   if (msg.type === 'skills_changed') { loadSkills(); return; }
+  if (msg.type === 'document_data_changed') {
+    if (msg.session === currentSession && msg.path === active) window.DocumentData?.sync();
+    return;
+  }
   if (msg.type === 'connectors_changed') { window.Connectors?.refresh(); return; }
   if (msg.type === 'text_external_changed') {
     const changed = tab(msg.path);

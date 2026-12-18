@@ -27,7 +27,7 @@ from werkzeug.local import LocalProxy
 from flask_sock import Sock
 
 from . import bus
-from . import error_help
+from . import error_help, document_data
 from . import environments
 from . import files
 from .document_formats import notebook_format, same_notebook_format
@@ -398,6 +398,11 @@ def doc_key():
     raw = request.args.get("notebook")
     if not raw:
         raw = (request.get_json(silent=True) or {}).get("notebook")
+    scope = document_data.agent_scope()
+    if scope:
+        if not notebook_format(scope.path) or (raw and str(files.normalize(raw)) != scope.path):
+            raise document_data.DataDenied("Use the document that owns the current data selection.")
+        return scope.path
     if not raw:
         from .project_routes import linked_project
         project = linked_project()
@@ -505,6 +510,27 @@ def api_completions():
 
 
 # --- File browser ---
+
+@routes.before_request
+def check_document_input():
+    """The human file picker stays independent of the agent's input policy."""
+    if not request.headers.get("X-Terminal-Id"):
+        return
+    endpoint = request.endpoint.rsplit(".", 1)[-1]
+    folders = ("api_files", "api_dirlist")
+    if endpoint not in folders + ("api_open", "api_download_file", "api_raw", "api_pdf", "api_preview_data",
+                                  "api_table_preview", "api_text_version", "api_preview"):
+        return
+    scope = document_data.agent_scope()
+    if not scope:
+        return
+    if endpoint == "api_preview_data":
+        raise document_data.DataDenied("Use the document's selected data directly.")
+    data = request.args if request.method in ("GET", "HEAD") else request.get_json(silent=True) or {}
+    path = data.get("path")
+    if path != scope.path:
+        scope.require(path, folder=endpoint in folders)
+
 
 @routes.route("/api/files")
 def api_files():
@@ -674,6 +700,7 @@ def relocate_file(source, destination):
     old, new = str(source), str(destination)
     known = set(notebooks.paths() + texts.paths())
     known.update(p for session in store.all() for p in session.tabs)
+    known.update(p for session in store.all() for p in session.document_data)
     known.add(old)
     mapping = {p: new + p[len(old):] for p in known
                if p == old or p.startswith(old + os.sep)}
@@ -1043,7 +1070,7 @@ def api_open():
         return jsonify({"error": "path must be absolute"}), 400
 
     kind = textfile.kind_of(path)
-    remember = not body.get("restore")
+    remember = not body.get("restore") and not document_data.agent_scope()
     session = request_session()
     if kind == "notebook":
         doc = notebooks.get(path)
@@ -1612,6 +1639,9 @@ def api_set_prompt():
     turn = turn if isinstance(turn, str) else None
     if body.get("finished") is True:
         if running and running.kind in terminals.AGENT_KINDS:
+            pinned = getattr(running, "document_turn", None)
+            if isinstance(pinned, tuple) and (not turn or pinned[0] == turn):
+                running.document_turn = None
             if getattr(running, "chat", None):
                 running.chat.finish(turn, body.get("answer"))
             bus.publish("agent_finished", session=session.id, terminal=terminal, turn=turn)
@@ -1653,7 +1683,8 @@ def api_set_prompt():
                                 provider=context.get("provider"), conversation=context.get("conversation"))
         record_focused_history("request", context={**context, "prompt": body["prompt"]})
     scopes = skills_mod.SCOPES if getattr(running, "project", None) else skills_mod.AGENT_SCOPES
-    return jsonify(status="ok", skill_context=skills_mod.prompt_context(
+    data_rule = document_data.turn(session, running, turn, body.get("prompt", ""))
+    return jsonify(status="ok", data_context=data_rule, skill_context=skills_mod.prompt_context(
         session.enabled_skills, scopes=scopes))
 
 
@@ -1736,6 +1767,9 @@ def api_here():
     brief = request.args.get("brief") == "1"
     visual, stale_path = ((None, None) if named
                           else get_markup_focus(workspace))
+    scope = document_data.agent_scope()
+    if scope and (stale_path or (visual and visual["path"])) != scope.path:
+        visual, stale_path = None, None
     if stale_path:
         if outside_project(stale_path):
             return outside_selection()
@@ -1770,6 +1804,8 @@ def api_here():
         })
 
     key, cell_id = get_focus(named and doc_key(), workspace)
+    if scope and key != scope.path:
+        return jsonify(cell=None, note="No selection in the current document.")
     if outside_project(key):
         return outside_selection()
     if not cell_id:
@@ -2498,6 +2534,12 @@ def websocket(ws, sid):
                     if msg.get("type") == "resize":
                         session.resize(msg["rows"], msg["cols"])
                         continue
+                    if msg.get("type") == "agent_prompt" and session.kind in terminals.AGENT_KINDS:
+                        workspace = store.get(session.workspace)
+                        if workspace and isinstance(msg.get("text"), str):
+                            document_data.queue_message(workspace, session, msg.get("path"), msg["text"])
+                            session.write("\x1b[200~" + msg["text"] + "\x1b[201~\r")
+                        continue
                 except (ValueError, KeyError):
                     pass
             session.write(data)
@@ -2660,8 +2702,11 @@ def api_cell_ai(cell_id):
             names = None
 
     try:
+        session = request_session()
+        data_rule = document_data.hint(key, session.document_data.get(key), inline=True)
         result = llm.generate(prompt, context=_ai_context(nb, idx), variables=names or None,
-                              skill_context=skills_mod.inline_context(request_session().enabled_skills))
+                              skill_context=skills_mod.inline_context(session.enabled_skills),
+                              **({"data_context": data_rule} if data_rule else {}))
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     except Exception as e:

@@ -605,6 +605,7 @@ class Session:
         self.rows, self.cols = 24, 80
 
         self._buffer = deque()
+        self.pending_documents = deque(maxlen=64)
         self._buffered = 0
         self._clients = []              # queues, one per attached WebSocket
         self._lock = threading.RLock()
@@ -652,7 +653,8 @@ class Session:
                 for key in list(child_env):
                     if key.startswith(("GUSNB_LINK_", "GUSNB_MCP_")):
                         child_env.pop(key)
-                child_env.update(current_app.extensions["gusnotebook"].connectors.environment(self.kind, self.workspace))
+                child_env.update(current_app.extensions["gusnotebook"].connectors.environment(
+                    self.kind, self.workspace, self.id))
         child_env.setdefault("COLORTERM", "truecolor")
         if not child_env.get("NO_COLOR"):
             child_env.setdefault("CLICOLOR", "1")

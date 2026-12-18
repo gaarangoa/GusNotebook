@@ -75,6 +75,8 @@ def main():
     url = os.environ['GUSNOTEBOOK_TEST_URL']
     root = Path(os.environ['GUSNOTEBOOK_TEST_ROOT']).resolve()
     notebook = root / 'work' / 'review.ipynb'
+    samples = root / 'work' / 'samples.csv'
+    samples.write_text('id,value\nSENSITIVE_RECORD,42\n')
     nbformat.write(nbformat.v4.new_notebook(cells=[nbformat.v4.new_code_cell('measurements = [5, 8]')]), notebook)
     with HTTPServer(('127.0.0.1', 0), ModelServer) as server, sync_playwright() as playwright:
         server.prompts = []
@@ -110,6 +112,10 @@ def main():
         replies = page.locator('.term-host.on .chat-reply')
         for number in (1, 2):
             if number == 2:
+                page.click('#nb-data')
+                page.get_by_label('Select samples.csv', exact=True).check()
+                page.click('#inputs-save')
+                expect(page.locator('#nb-data b')).to_have_text('1')
                 page.click('#sidebar-skills')
                 with page.expect_response(lambda r: '/api/sessions/' in r.url and r.request.method == 'POST'):
                     page.get_by_role('checkbox', name='d3-visualization').uncheck()
@@ -139,11 +145,17 @@ def main():
             assert 'Use metric units.' in system and 'measurements = [5, 8]' in system
             assert ('d3-visualization' in system) == (number == 1)
             assert 'html-slide-deck' in system
+            assert (str(samples) in system) == (number == 2)
+            assert 'SENSITIVE_RECORD' not in system
             if number == 2:
                 assert 'GusNotebook selection' in json.dumps(body['messages'])
                 # No cell changes. Pi's settled hook must clear the mark before
                 # the compatibility timeout for terminals without hooks.
                 expect(page.locator('.comment-glow')).to_have_count(0, timeout=4000)
+        page.click('#nb-data')
+        page.click('#inputs-clear')
+        page.click('#inputs-save')
+        expect(page.locator('#nb-data b')).to_be_hidden()
         row, = page.evaluate("api('/api/agent-sessions?provider=pi').then(r => r.sessions)")
         assert row['title'] == 'Review 1' and row['running']
         page.evaluate("closeTerminal(terms[0].id)")
@@ -157,6 +169,7 @@ def main():
         expect(replies.last).to_contain_text('Local answer 3', timeout=12000)
         expect(replies).to_have_count(3)
         assert 'Local answer 1' in json.dumps(server.prompts[-1]['messages'])
+        assert str(samples) not in server.prompts[-1]['messages'][0]['content']
         # Pi handles these locally. Chat shows the report and the interactive
         # chooser without switching views or creating a new model request.
         rows = page.locator('.term-host.on .xterm-rows')

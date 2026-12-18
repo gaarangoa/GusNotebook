@@ -295,7 +295,8 @@ def cmd_prompt_context(args):
     # Old servers may still return entire skill libraries to a newer CLI.
     if len(context) > 4096:
         context = "Use the selected skills in the GusNotebook Skills panel when relevant.\n"
-    sys.stdout.write(context)
+    # Keep input restrictions independent of the skill size guard.
+    sys.stdout.write(response.get("data_context", "") + context)
 
 
 def cmd_skill(args):
@@ -307,10 +308,34 @@ def cmd_skill(args):
 
 
 def cmd_data(args):
+    if args.action == "allowed":
+        page = call("/api/data/allowed?" + urllib.parse.urlencode(dict(offset=args.offset)))
+        for row in page["inputs"]:
+            print("folder" if row["folder"] else "file", json.dumps(row["path"], ensure_ascii=False))
+        if page["next_offset"] is not None:
+            print("More paths. Use --offset", page["next_offset"])
+        if not page["inputs"] and not args.offset:
+            print("No document data restriction.")
+        return
+    if args.action == "insert":
+        cell = call("/api/data/insert", "POST", dict(path=args.path))
+        print("Added", cell["id"], "· Run this cell to load", cell["variable"])
+        return
     if args.action == "sources":
         for item in call("/api/data/sources")["sources"]:
             mode = "default" if item["default"] else "writable" if item["writable"] else "read-only"
             print(item["name"], mode, item["path"], sep="\t")
+        return
+    if args.action == "download":
+        if not args.uri.startswith("s3://"):
+            raise SystemExit("Use an s3:// location from the catalog.")
+        rows = call("/api/data/sources")["sources"]
+        local = [r for r in rows if r.get("kind") != "s3" and r["writable"]]
+        if not local:
+            raise SystemExit("Add a writable local folder in Data catalog first.")
+        dest = next((r for r in local if r["default"]), local[0])
+        body = dict(path=args.uri, destination=dest["id"], filename=args.filename)
+        print(call("/api/data/transfer", "POST", body)["absolute"])
         return
     if args.action == "save":
         print(call("/api/data/save", "POST", dict(retrieval=args.retrieval, path=args.path))["absolute"])
@@ -324,11 +349,18 @@ def cmd_data(args):
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return
     params = dict(path=args.path or "", q=getattr(args, "query", ""), offset=args.offset, limit=50)
+    if getattr(args, "cursor", None):
+        params["cursor"] = args.cursor
     result = call("/api/data/list?" + urllib.parse.urlencode(params))
     roots = {row["id"]: row["path"] for row in call("/api/data/sources")["sources"]}
     for item in result["items"]:
-        print(pathlib.Path(roots[item["source"]]) / item["path"], "/" if item["folder"] else item["size"], sep="\t")
-    if result["more"]:
+        root = roots[item["source"]]
+        path = root.rstrip("/") + "/" + item["path"] if item["path"] else root
+        print(path, "/" if item["folder"] else item["size"], sep="\t")
+    if result.get("cursor"):
+        import shlex
+        print("More results. Use --cursor", shlex.quote(result["cursor"]))
+    elif result["more"]:
         print("More results. Use --offset", args.offset + len(result["items"]))
     if result["truncated"] or result["skipped"]:
         print("Partial results. Narrow the folder or check source availability.")
@@ -685,12 +717,19 @@ def main():
     data.set_defaults(fn=cmd_data)
     actions = data.add_subparsers(dest="action", required=True)
     actions.add_parser("sources", help="list sources and the default save folder")
+    actions.add_parser("allowed", help="show the current document's selected inputs").add_argument("--offset", type=int, default=0)
+    actions.add_parser("insert", help="add a data-loading cell without running it").add_argument("path")
     for name in ("list", "search"):
         action = actions.add_parser(name, help="list a folder" if name == "list" else "find names across sources")
         if name == "search":
             action.add_argument("query")
         action.add_argument("path", nargs="?")
         action.add_argument("--offset", type=int, default=0)
+        if name == "list":
+            action.add_argument("--cursor", help="continue an S3 listing")
+    download = actions.add_parser("download", help="copy an S3 object into the default local folder")
+    download.add_argument("uri", help="registered s3://bucket/path")
+    download.add_argument("filename", nargs="?", help="relative output path within the local source")
     actions.add_parser("info", help="inspect file metadata").add_argument("path")
     registered = actions.add_parser("register", help="record an existing file without copying it")
     registered.add_argument("path")
@@ -802,6 +841,7 @@ def main():
         global TARGET
         TARGET = target_path(args.notebook)
     readable = (args.cmd in ('list', 'tabs') or
+                (args.cmd == 'data' and args.action in ('sources', 'list', 'search', 'info', 'allowed')) or
                 (args.cmd == 'here' and args.source is None and not args.run) or
                 (args.cmd == 'project' and args.action in ('list', 'inputs', 'status', 'report', 'data', 'sources')
                  and not getattr(args, 'file', None)))

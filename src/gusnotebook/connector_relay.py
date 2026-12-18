@@ -25,6 +25,7 @@ class Relay:
         self.library = library
         self.key = secrets.token_bytes(32)
         self.server = None
+        self.terminal_for = None
 
     def url(self, ref, kind):
         if not self.server:
@@ -33,8 +34,11 @@ class Relay:
                              daemon=True, name="connector-relay").start()
         return f"http://127.0.0.1:{self.server.server_port}/mcp/{ref}/{kind}"
 
-    def key_for(self, ref, kind):
-        return hmac.digest(self.key, (ref + "/" + kind).encode(), "sha256").hex()
+    def key_for(self, ref, kind, terminal_id=None):
+        # Bind each launched agent to its own turn, even for two concurrent
+        # chats of the same kind with the same connector configuration.
+        prefix = terminal_id + "." if terminal_id else ""
+        return prefix + hmac.digest(self.key, (prefix + ref + "/" + kind).encode(), "sha256").hex()
 
     def close(self):
         if self.server:
@@ -49,8 +53,10 @@ class Relay:
                 or request.headers.get("Origin") or request.host != f"127.0.0.1:{self.server.server_port}"):
             return Response(status=403)
         grant_key, agent = match.groups()
-        expected = "Bearer " + self.key_for(grant_key, agent)
-        if not hmac.compare_digest(request.headers.get("Authorization", "").encode(), expected.encode()):
+        auth = request.headers.get("Authorization", "")
+        terminal_id = auth.removeprefix("Bearer ").rpartition(".")[0]
+        expected = "Bearer " + self.key_for(grant_key, agent, terminal_id)
+        if not hmac.compare_digest(auth.encode(), expected.encode()):
             return Response(status=403)
         request.max_content_length = 32 * 1024 * 1024
         data = request.get_data() if request.method == "POST" else None
@@ -58,14 +64,28 @@ class Relay:
             item, session, grant = self.library.resolve(grant_key)
         except ConnectorError:
             return Response(status=403)
+        from .document_data import current_inputs
+        terminal = None
+        if terminal_id:
+            terminal = self.terminal_for and self.terminal_for(terminal_id)
+            if not terminal or terminal.workspace != session.id or terminal.kind != agent:
+                return Response(status=403)
+        _, restricted = current_inputs(session, terminal)
         if "stdio" in item:
             if data:
                 event = decode(data)
+                if event == {"authorize": True}:
+                    return Response(status=403 if restricted else 204)
                 if not isinstance(event, dict) or not tool_call(event.get("call")) or not event.get("response"):
                     return Response(status=400)
                 self.library.history.record(session, item, grant, agent, event["call"], event["response"])
             return Response(status=204)
-        call = tool_call(decode(data)) if data else None
+        message = decode(data) if data else None
+        if restricted and data and (not isinstance(message, dict) or message.get("method") not in
+                                    ("initialize", "notifications/initialized", "ping", "tools/list",
+                                     "prompts/list", "resources/list", "resources/templates/list")):
+            return Response("External inputs are disabled by the document's Data selection.", status=403)
+        call = tool_call(message)
 
         def record(**details):
             self.library.history.record(session, item, grant, agent, call, **details)

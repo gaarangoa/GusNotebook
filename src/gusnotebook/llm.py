@@ -327,7 +327,7 @@ def _context_block(context):
     return "\n\n".join(parts)
 
 
-def generate(prompt, context=None, variables=None, *, skill_context=""):
+def generate(prompt, context=None, variables=None, *, skill_context="", data_context=""):
     """Translate `prompt` into notebook Python. One model call.
 
     `context` is a list of {source, output} for earlier cells; `variables` is
@@ -356,6 +356,8 @@ def generate(prompt, context=None, variables=None, *, skill_context=""):
     if extra:
         system += "\n\nAdditional instructions from the user:\n" + extra
 
+    if data_context:
+        system += "\n\n" + data_context
     response = client().chat.completions.create(
         model=model,
         messages=[

@@ -39,6 +39,7 @@ function syncModals() {
 const modalObserver = new MutationObserver(syncModals);
 for (const back of document.querySelectorAll('.modal-back')) modalObserver.observe(back, {attributes: true, attributeFilter: ['class']});
 const modalClosers = {
+  'inputs-back': () => DocumentData.close(),
   'catalog-back': () => DataCatalog.escape(),
   'timeline-back': () => Timeline.close(),
   'agent-history-back': () => AgentHistory.close(),

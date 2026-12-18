@@ -23,6 +23,7 @@ dependencies = [
     "openpyxl>=3.1",
     "pyarrow>=14.0",
     "PyYAML>=6.0",
+    "boto3>=1.36",
 ]
 
 [project.optional-dependencies]
