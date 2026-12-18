@@ -1901,11 +1901,16 @@ function provenanceResizeRuntime() {
 
 function provenanceHtml(c, visual, details) {
   details = details || {};
+  const run = (details.history || []).findLast(e => e.kind === 'run' &&
+    (!c.producing_run_id || e.run_id === c.producing_run_id));
+  const sources = run && (c.producing_run_id || (run.source === c.source &&
+    run.execution_count === c.execution_count && !run.output?.errors?.length)) ? run.mcp_sources || [] : [];
   const payload = {
     kind: 'gusnotebook-provenance-snapshot',
     version: 3,
     snapshot_id: details.snapshot_id || [...crypto.getRandomValues(new Uint8Array(16))].map(n => n.toString(16).padStart(2, '0')).join(''),
     history: details.history || [],
+    mcp_sources: sources,
     notebook: details.notebook || active || '',
     notebook_name: notebookName(active),
     cell_id: c.id,
@@ -1923,8 +1928,18 @@ function provenanceHtml(c, visual, details) {
   const summary = provenanceSummary(payload);
   const outputId = `gusnb-viz-${c.id}-${Date.now().toString(36)}`;
   const render = visual ? provenanceRenderHtml(visual, outputId) : provenancePlaceholder(payload);
+  const descriptions = Array.isArray(sources) ? sources.map(s => [
+    s.connector + ' · ' + s.tool, s.endpoint, 'Retrieved ' + s.retrieved,
+    s.dataset && 'Dataset  ' + s.dataset, s.version && 'Version  ' + s.version,
+    'Query  ' + JSON.stringify(s.arguments), 'Cells  ' + s.cells.map(step => step.cell).join(' → '),
+    'SHA-256  ' + s.sha256
+  ].filter(Boolean).join('\n')).join('\n\n') : '';
+  const sourceDetails = descriptions ? `<details data-gusnb-sources contenteditable="false" style="font:13px/1.5 system-ui">
+    <summary style="cursor:pointer">Data sources · MCP</summary>
+    <p>Saved retrievals and cell references inferred from executed Python.</p>
+    <pre style="white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6">${escapeHtml(descriptions)}</pre></details>` : '';
   const html = `<figure class="gusnb-viz" data-gusnb-viz="1" data-gusnb-provenance="1" data-gusnb-notebook="${escapeAttr(payload.notebook)}" data-gusnb-cell-id="${escapeAttr(c.id)}" data-gusnb-snapshot="${escapeAttr(payload.snapshot_id)}">
-  <div class="gusnb-viz-render" data-gusnb-viz-render>${render}</div>
+  <div class="gusnb-viz-render" data-gusnb-viz-render>${render}</div>${sourceDetails}
   <pre data-gusnb-viz-panel contenteditable="false" hidden>${escapeHtml(payload.notebook)}</pre>
   <script type="application/json" data-gusnb-viz-source>${jsonForHtml(payload)}</script>
 </figure>${visual && visual.mime === 'text/html' ? provenanceResizeRuntime() : ''}`;

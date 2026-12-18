@@ -1,6 +1,7 @@
 """Loopback MCP transport for connectors signed in through GusNotebook."""
 
 import hmac
+import os
 import re
 import secrets
 import threading
@@ -11,7 +12,8 @@ from urllib.request import Request
 from werkzeug.serving import make_server
 from werkzeug.wrappers import Request as Incoming, Response
 
-from .connector_auth import ConnectorError, open_request
+from .connector_auth import ConnectorError, open_request, bearer
+from .connector_history import ResponseObserver, tool_call, decode
 
 
 class Relay:
@@ -24,15 +26,15 @@ class Relay:
         self.key = secrets.token_bytes(32)
         self.server = None
 
-    def url(self, ref):
+    def url(self, ref, kind):
         if not self.server:
             self.server = make_server("127.0.0.1", 0, self.handle, threaded=True)
             threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.1},
                              daemon=True, name="connector-relay").start()
-        return f"http://127.0.0.1:{self.server.server_port}/mcp/{ref}"
+        return f"http://127.0.0.1:{self.server.server_port}/mcp/{ref}/{kind}"
 
-    def key_for(self, ref):
-        return hmac.digest(self.key, ref.encode(), "sha256").hex()
+    def key_for(self, ref, kind):
+        return hmac.digest(self.key, (ref + "/" + kind).encode(), "sha256").hex()
 
     def close(self):
         if self.server:
@@ -42,45 +44,74 @@ class Relay:
 
     @Incoming.application
     def handle(self, request):
-        match = re.fullmatch("/mcp/([a-f0-9]{32})", request.path)
+        match = re.fullmatch("/mcp/([a-f0-9]{32})/(pi|claude|codex)", request.path)
         if (not match or request.method not in ("POST", "GET", "DELETE")
                 or request.headers.get("Origin") or request.host != f"127.0.0.1:{self.server.server_port}"):
             return Response(status=403)
-        ref = match[1]
-        expected = "Bearer " + self.key_for(ref)
+        grant_key, agent = match.groups()
+        expected = "Bearer " + self.key_for(grant_key, agent)
         if not hmac.compare_digest(request.headers.get("Authorization", "").encode(), expected.encode()):
             return Response(status=403)
         request.max_content_length = 32 * 1024 * 1024
         data = request.get_data() if request.method == "POST" else None
+        try:
+            item, session, grant = self.library.resolve(grant_key)
+        except ConnectorError:
+            return Response(status=403)
+        if "stdio" in item:
+            if data:
+                event = decode(data)
+                if not isinstance(event, dict) or not tool_call(event.get("call")) or not event.get("response"):
+                    return Response(status=400)
+                self.library.history.record(session, item, grant, agent, event["call"], event["response"])
+            return Response(status=204)
+        call = tool_call(decode(data)) if data else None
+
+        def record(**details):
+            self.library.history.record(session, item, grant, agent, call, **details)
+
+        ref = item.get("credential")
         headers = {k: request.headers[k] for k in ("Accept", "Content-Type", "Mcp-Session-Id",
                    "MCP-Protocol-Version", "Last-Event-ID") if k in request.headers}
         try:
             token = None
             for attempt in range(2):
-                url, token = self.library.access(ref, rejected=token)
-                headers["Authorization"] = "Bearer " + token
+                url = item["url"]
+                if ref:
+                    url, token = self.library.access(ref, rejected=token)
+                elif item.get("token_env"):
+                    token = bearer(os.environ.get(item["token_env"]))
+                if token:
+                    headers["Authorization"] = "Bearer " + token
                 try:
                     upstream = open_request(Request(url, data, headers, method=request.method), timeout=300)
                     break
                 except HTTPError as exc:
                     exc.close()
-                    if exc.code == 401 and not attempt:
+                    if exc.code == 401 and ref and not attempt:
                         continue
-                    if exc.code in (401, 403):
+                    record(status="permission denied" if exc.code == 403 else f"HTTP {exc.code}")
+                    if exc.code == 401 and ref:
                         self.library.rejected(ref)
                     # Never forward upstream challenges, redirects or error pages.
                     return Response(status=exc.code if exc.code >= 400 else 502)
         except ConnectorError:
+            record(status="sign-in needed")
             return Response("Check sign-in in GusNotebook Connectors.", status=403)
         except (OSError, ValueError, HTTPException):
+            record(status="unavailable")
             return Response(status=502)
+
+        observer = ResponseObserver(call, upstream.headers.get_content_type() == "text/event-stream", record)
 
         def stream():
             with upstream:
                 while True:
                     chunk = upstream.read1(65536)
                     if not chunk:
+                        observer.finish()
                         return
+                    observer.feed(chunk)
                     yield chunk
 
         outgoing = {key: upstream.headers[key] for key in ("Content-Type", "Mcp-Session-Id", "MCP-Protocol-Version")

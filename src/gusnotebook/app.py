@@ -1449,6 +1449,10 @@ def api_cell_history(cell_id):
                                   "executed_revision": run["executed_revision"]}
                 except ValueError as exc:
                     return jsonify(error=str(exc)), 400
+            run = next((e for e in reversed(existing) if e.get("kind") == "run" and
+                        (not body.get("run_id") or e.get("run_id") == body["run_id"])), None)
+            if run and run.get("mcp_sources") and (run.get("source") == body.get("source") or provenance):
+                provenance.update(mcp_sources=run["mcp_sources"], producing_run_id=run["run_id"])
             if not any(e.get("kind") == "copy" and e.get("snapshot_id") == snapshot for e in existing):
                 doc.record_history(cell_id, "copy", context=cell_audit_context(), snapshot_id=snapshot,
                                    output_mime=str(body.get("output_mime") or ""),
@@ -1936,7 +1940,10 @@ def _run_cell(key, cell_id, run_id=None, *, context=None):
                     with _run_control_lock:
                         _cancelled_runs.pop(run_id, None)
 
+            from .connector_lineage import trace
+            links = trace(k, nb, cell_id, source, outputs, run_id)
             if scientific:
+                record.update(links)
                 nb.finish_run(record, outputs, count, capture)
                 # The content client reloads its saved bindings on cell_done.
                 # Remove this run first so that snapshot cannot revive its
@@ -1948,8 +1955,8 @@ def _run_cell(key, cell_id, run_id=None, *, context=None):
                     if not running:
                         _running_cells.pop(key, None)
 
-        if not scientific:
-            nb.set_outputs(cell_id, outputs, count, executed_source=source, context=context)
+            else:
+                nb.set_outputs(cell_id, outputs, count, executed_source=source, context={**(context or {}), **links})
         bus.publish("cell_done", cell_id=cell_id, execution_count=count,
                     outputs=[dict(o) for o in outputs], notebook=key,
                     kernel_status=k.status, python=k.python, run_id=run_id)
@@ -2332,6 +2339,8 @@ def new_terminal(body):
     # ones. All agents receive the instructions at launch. Claude also receives
     # its native deny rules, which are fixed when the process starts.
     cur = request_session()
+    if request.headers.get("X-Session-Id") and (not cur or cur.id != request.headers["X-Session-Id"]):
+        return jsonify(error="This workspace is no longer available."), 409
     cwd = body.get("cwd") or (cur.root if cur else None) or str(Path(doc_key()).parent)
     project_id = body.get("project")
     resume = body.get("resume")
@@ -2390,7 +2399,7 @@ def new_terminal(body):
         # Check project, directory and CLI setup before interrupting any work.
         if previous and not os.path.isdir(cwd):
             raise ValueError(f"no such directory: {cwd}")
-        command = terminals.command_for(body.get("kind"), instructions, restrictions_for(cur),
+        command = terminals.command_for(body.get("kind"), instructions, restrictions_for(cur), workspace=cur.id,
                                         **({"resume": resume} if resume else {}))
         if previous:
             remove_terminal(previous["id"])
@@ -2718,6 +2727,8 @@ def create_app(config=None):
     application.register_blueprint(account_routes)
     from .connector_routes import connector_routes
     application.register_blueprint(connector_routes)
+    from .data_routes import data_routes
+    application.register_blueprint(data_routes)
     from .project_routes import project_routes
     application.register_blueprint(project_routes)
     from .agent_session_routes import agent_session_routes

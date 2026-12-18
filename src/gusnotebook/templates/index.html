@@ -16,6 +16,7 @@
      with the same {{ BASE_URL }} prefix every fetch() uses, so a reverse-proxy
      deployment builds URLs one way throughout. -->
 <link rel="stylesheet" href="{{ BASE_URL }}/static/app.css">
+<link rel="stylesheet" href="{{ BASE_URL }}/static/data-catalog.css">
 <link rel="stylesheet" href="{{ BASE_URL }}/static/timeline.css">
 <link rel="stylesheet" href="{{ BASE_URL }}/static/gspy.css">
 <link rel="stylesheet" href="{{ BASE_URL }}/static/projects.css">
@@ -30,6 +31,7 @@
     {% if LOCAL_TUNNEL_MANAGER %}<button class="sidebar-button" id="sidebar-tunnels" onclick="showSidebarSection('tunnels', true)" aria-label="Tunnels" title="Tunnels" aria-controls="tunnels" aria-pressed="false"><span data-icon="tunnel"></span></button>{% endif %}
     <button class="sidebar-button" id="sidebar-skills" onclick="showSidebarSection('skills', true)" aria-label="Skills" title="Skills" aria-controls="skills" aria-pressed="false"><span data-icon="skills"></span></button>
     <button class="sidebar-button" id="sidebar-connectors" onclick="showSidebarSection('connectors', true)" aria-label="Connectors" title="Connectors" aria-controls="connectors" aria-pressed="false"><span data-icon="plug"></span></button>
+    <button class="sidebar-button" id="sidebar-data" onclick="DataCatalog.open()" aria-label="Data catalog" title="Data catalog" aria-haspopup="dialog" aria-controls="catalog-back"><span data-icon="database"></span></button>
     <button class="sidebar-button" id="sidebar-git" onclick="showSidebarSection('git', true)" aria-label="Git" title="Git" aria-controls="git-pane" aria-pressed="false"><span data-icon="git"></span></button>
     <button class="sidebar-button" id="sidebar-timeline" onclick="Timeline.open()" aria-label="History" title="History" aria-haspopup="dialog" aria-controls="timeline-back"><span data-icon="history"></span></button>
     <button class="sidebar-button" id="accounts-button" onclick="toggleAccounts(event)" aria-label="Accounts" title="Accounts" aria-haspopup="dialog" aria-controls="accounts-popover" aria-expanded="false"><span data-icon="account"></span><span class="account-dot" hidden></span></button>
@@ -360,6 +362,67 @@
 </div>
 
 <button id="panel-backdrop" class="panel-backdrop" hidden aria-label="Close side panel" onclick="closePanelDrawer()"></button>
+
+<div class="modal-back" id="catalog-back" onclick="if(event.target===this) DataCatalog.close()">
+  <div class="modal" id="catalog-dialog" role="dialog" aria-modal="true" aria-labelledby="catalog-title">
+    <div class="mhead">
+      <span data-icon="database"></span><span class="grow" id="catalog-title">Data catalog</span>
+      <button class="strip-new" id="catalog-refresh" aria-label="Refresh catalog" title="Refresh catalog"><span data-icon="refresh"></span></button>
+      <button class="tb" id="catalog-add"><span data-icon="plus"></span>Add source</button>
+      <button class="strip-new" onclick="DataCatalog.close()" aria-label="Close data catalog"><span data-icon="close"></span></button>
+    </div>
+    <div id="catalog-error" role="alert" hidden></div>
+    <div id="catalog-browser" class="agent-history-browser">
+      <nav class="agent-history-folders" aria-label="Data sources"><h3>Sources</h3><ul id="catalog-tree"></ul></nav>
+      <section id="catalog-main" aria-label="Data files">
+        <div id="catalog-toolbar">
+          <div id="catalog-location"></div>
+          <input type="search" id="catalog-search" placeholder="Search all sources…" aria-label="Search all sources">
+        </div>
+        <div id="catalog-content">
+          <table id="catalog-table">
+            <thead><tr><th>Name</th><th>Type</th><th>Size</th><th>Modified</th></tr></thead>
+            <tbody id="catalog-files"></tbody>
+          </table>
+          <p id="catalog-status" role="status"></p>
+          <button id="catalog-more" class="tb" hidden>Show more</button>
+        </div>
+        <div id="catalog-details" hidden></div>
+      </section>
+    </div>
+    <form id="catalog-source" hidden>
+      <div class="mbody">
+        <div class="field">
+          <label for="catalog-path">Folder on this computer</label>
+          <div class="dc-inline"><input type="text" id="catalog-path" placeholder="/path/to/data" required>
+            <button type="button" class="tb" id="catalog-browse" title="Browse folders" aria-label="Browse folders"><span data-icon="folderOpen"></span></button>
+          </div>
+        </div>
+        <div class="field"><label for="catalog-name">Display name</label>
+          <input type="text" id="catalog-name" maxlength="120" placeholder="Use folder name"></div>
+        <label class="dc-inline"><input type="checkbox" id="catalog-writable">Allow catalog saves</label>
+        <label class="dc-inline"><input type="checkbox" id="catalog-default">Default save location</label>
+      </div>
+      <div class="mfoot">
+        <button type="button" id="catalog-remove" class="tb">Remove source</button><span class="grow"></span>
+        <button type="button" class="tb" id="catalog-cancel">Cancel</button><button class="tb primary" id="catalog-apply">Add source</button>
+      </div>
+    </form>
+    <form id="catalog-export" hidden>
+      <div class="mbody">
+        <div class="field"><label for="catalog-destination">Save to</label>
+          <div class="dc-inline"><select id="catalog-destination"></select>
+            <button type="button" class="tb" id="catalog-new" title="Add source" aria-label="Add source"><span data-icon="plus"></span></button></div>
+        </div>
+        <div class="field"><label for="catalog-filename">JSON file</label>
+          <input type="text" id="catalog-filename" required></div>
+        <div id="catalog-preview"></div>
+      </div>
+      <div class="mfoot"><span class="grow"></span>
+        <button type="button" class="tb" onclick="DataCatalog.close()">Cancel</button><button class="tb primary" id="catalog-save">Save</button></div>
+    </form>
+  </div>
+</div>
 
 <div class="modal-back" id="agent-history-back" onclick="if(event.target===this) AgentHistory.close()">
   <div class="modal history-modal agent-history-modal" role="dialog" aria-modal="true" aria-labelledby="agent-history-title">
@@ -894,6 +957,7 @@ results = pd.read_csv(<span class="sample-string">"data.csv"</span>)</pre><p>Rea
 <script src="{{ BASE_URL }}/static/js/comment-ranges.js"></script>
 <script src="{{ BASE_URL }}/static/js/selection-comments.js"></script>
 <script src="{{ BASE_URL }}/static/js/agent-session-folders.js"></script>
+<script src="{{ BASE_URL }}/static/js/data-catalog.js"></script>
 <script src="{{ BASE_URL }}/static/js/agent-sessions.js"></script>
 <script src="{{ BASE_URL }}/static/js/history.js"></script>
 <script src="{{ BASE_URL }}/static/js/timeline.js"></script>

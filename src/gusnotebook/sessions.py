@@ -26,6 +26,7 @@ import json
 import os
 import pathlib
 import threading
+import uuid
 
 from werkzeug.local import LocalProxy
 
@@ -47,6 +48,8 @@ class Session:
     def __init__(self, sid, name, root, tabs=None, terminals=None, active=None,
                  instructions="", restrictions=None, enabled_skills=None):
         self.id = sid
+        # A deleted session's human-readable slug can be reused. Its grants cannot.
+        self.connector_scope = uuid.uuid4().hex
         self.name = name
         self.root = str(root)
         # Order is the tab order the browser shows, so it's a list, not a set.
@@ -73,12 +76,16 @@ class Session:
 
     @classmethod
     def from_json(cls, d):
-        return cls(d.get("id") or _slug(d.get("name", "")),
+        session = cls(d.get("id") or _slug(d.get("name", "")),
                    d.get("name") or "Session",
                    d.get("root") or str(paths.work_dir()),
                    d.get("tabs"), d.get("terminals"), d.get("active"),
                    d.get("instructions") or "",
                    d.get("restrictions") or {}, d.get("enabled_skills"))
+        scope = d.get("connector_scope")
+        if isinstance(scope, str) and len(scope) == 32 and all(c in "0123456789abcdef" for c in scope):
+            session.connector_scope = scope
+        return session
 
 
 class SessionStore:
@@ -110,10 +117,13 @@ class SessionStore:
         if self._current not in self._sessions:
             self._current = next(iter(self._sessions), None)
 
+        if any(not s.get("connector_scope") for s in data.get("sessions", [])):
+            self._save()
+
     def _save(self):
         """Write atomically — a half-written file would lose every session."""
         payload = {"current": self._current, "skill_ids": self._skill_ids,
-                   "sessions": [s.to_json() for s in self._sessions.values()]}
+                   "sessions": [dict(s.to_json(), connector_scope=s.connector_scope) for s in self._sessions.values()]}
         tmp = str(self.path) + ".tmp"
         try:
             with open(tmp, "w", encoding="utf-8") as f:

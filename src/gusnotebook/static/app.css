@@ -2573,3 +2573,5 @@ button:disabled { opacity: .55; cursor: default; }
 .connector-result { background: var(--accent-soft); border: none; }
 .phone-layout .connector-body :is(input, select) { font-size: 16px; }
 .phone-layout .connector-actions button { min-height: 38px; }
+.connector-toggle { display: flex; gap: 6px; align-items: center; cursor: pointer; margin-top: 8px; }
+.connector-body .connector-toggle input { width: auto; margin: 0; accent-color: var(--accent); }

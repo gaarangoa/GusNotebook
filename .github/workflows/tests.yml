@@ -39,6 +39,7 @@ jobs:
       - run: python tests/test_accounts_ui.py
       - run: python tests/test_cell_history_ui.py
       - run: python tests/test_timeline_ui.py
+      - run: python tests/test_data_catalog_ui.py
       - run: python tests/test_gspy_ui.py
       - run: python tests/test_gspy_content_ui.py
       - run: python tests/test_gspy_editor_ui.py

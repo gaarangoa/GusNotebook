@@ -119,6 +119,56 @@ project logs, saved agent conversations, change recordings, and local Git commit
 It can only show what those sources retained. A change observed during a recording
 doesn't establish who made it. Use **Change history** to undo recorded changes.
 
+## Data catalog
+
+Open the database icon in the left sidebar and choose **Add source**. Pick
+an existing folder on the computer running GusNotebook. A mounted bucket,
+network share or external disk works like any other folder. When using a
+tunnel, add the folder on the remote computer. Each computer keeps its own
+sources and default destination across sessions.
+
+The first folder with **Allow catalog saves** becomes the default. The star
+marks it in the tree. Use **…** beside a source to change the default,
+switch to read-only access or remove the source. Removing a source leaves
+its files in place. These preferences apply to catalog operations. They
+do not change OS permissions, redirect arbitrary Python or shell writes,
+or grant a managed project access through its `data/access.yaml` policy.
+
+Browse folders as they are, or search all sources by name. Search examines
+up to 20,000 entries per request. The browser skips hidden entries and
+symbolic links. Select a file to copy its path or **Insert into notebook**.
+The new cell stays unexecuted until you run it. CSV headers and Parquet
+schemas are read on demand. Parquet row counts come from the file metadata.
+
+To keep a connector result in the catalog, enable **Save results** before
+the query, then select **History → Save to catalog** on the saved call.
+Choose the destination and a relative JSON filename such as
+`raw/studies.json`. GusNotebook creates missing subfolders under the
+destination and refuses to overwrite a file. The exported JSON contains
+the MCP result. Anyone with access to the destination can read it subject
+to the filesystem's permissions. The original snapshot stays in session
+history. In the originating session, inserting the unchanged catalog copy
+also links the retrieval to the notebook and verifies its checksum on run.
+
+Agents can look up the catalog on demand. Paths can be absolute within a
+source or relative to the default folder. Registration records metadata
+and an optional note without copying the file. Files already appear in
+the browser without registration.
+
+```sh
+gusnb data sources
+gusnb data list raw
+gusnb data search TCGA
+gusnb data info raw/mutations.parquet
+gusnb data register processed/summary.csv --note "Study totals"
+gusnb data save RETRIEVAL_ID raw/studies.json
+```
+
+Source settings and optional registration records live in
+`data-catalog.json` and `data-receipts/` under the app's state directory.
+The CLI save command uses the default folder. Omitting the filename saves
+under `incoming/` with a unique name based on the retrieval ID.
+
 ## MCP connectors
 
 1. Open **Connectors** in the left sidebar and click **Add**.
@@ -130,14 +180,22 @@ doesn't establish who made it. Use **Change history** to undo recorded changes.
    and approve access on the provider's site. For a bearer token, click
    **Use token** and paste it in the masked field. Use HTTPS or localhost
    for both GusNotebook and the MCP server.
-4. Once connected, start or resume a Codex, Claude or Pi chat. All three
-   share the registration and sign-in across workspaces on that computer.
-   Running agents keep their launch configuration. A tunnel uses the remote
-   computer's library.
+4. Start or resume a Codex, Claude or Pi chat. Connectors are available in
+   all existing and new sessions by default. Open a connector and uncheck
+   **Use in this session** to turn it off in just the current session.
+   GusNotebook remembers the choice across restarts. Connectors previously
+   disabled globally stay off until you enable them in a session.
+
+The library and saved sign-ins are shared on this computer. A tunnel uses
+the remote computer's library. Disabling a connector blocks subsequent
+managed requests from that session. After enabling it again, start a fresh
+agent to reconnect. These controls govern GusNotebook's connector configuration
+and relay. They do not isolate files, processes, notebooks or separately
+configured agents running under the same operating-system account.
 
 **Verified** means the endpoint answered initialization and, if it offers
 tools, tool discovery. **Connected** means that check passed with credentials.
-Individual tools may need additional permissions. Local stdio commands show
+An HTTP 403 on one tool leaves the other tools available. Local stdio commands show
 **Registered** and run with your account permissions when an agent loads
 them. They use their own authentication.
 
@@ -149,15 +207,46 @@ issues a refresh token.
 
 Saved credentials live in owner-only files under `connector-credentials/` in
 GusNotebook's state directory. These files are unencrypted. Protect the
-directory and its backups. Agents access signed-in servers through a local
-relay. **Disable** keeps credentials, **Sign out** deletes the saved credentials
-and **Remove** deletes both the credentials and registration. Revoke the
-provider's grant on its site if needed.
+directory and its backups. **Sign out** deletes saved credentials for all
+sessions. **Remove** also deletes the registration. Revoke the provider's
+grant on its site if needed.
 
 The setup agent uses `gusnb connector propose` with the current chat's setup
 ID. The CLI can also show registered names with `gusnb connector list`.
-GusNotebook passes approved servers to Codex and Claude at launch and writes
-them into its private Pi agent directory. Server IDs start with `gusnb_`.
+GusNotebook passes approved servers to Codex and Claude at launch and uses
+a separate Pi configuration for each session. Server IDs start with `gusnb_`.
+
+### From a connector to a figure
+
+The clock on a connector opens **History** at its latest tool call. The
+session records tool names, endpoints or local executables, timestamps,
+status, bounded arguments and a SHA-256 checksum of the canonical JSON
+result. Common credential and patient identifier fields are redacted, but
+queries can still contain sensitive text. Check the query before sharing a
+notebook or report. Large responses and unsupported formats may have only
+an activity record.
+
+1. If you have permission to retain the data, enable **Save results** before
+   the query. This option is off by default for each connector in each session.
+   GusNotebook stores successful tool responses up to 8 MiB as `.result` files
+   alongside `.json` receipts in `connector-history/<internal-session-id>/`
+   under its state directory, normally `~/.config/gusnotebook/`. The files are
+   owner-only and unencrypted on the computer running GusNotebook. Turning
+   off capture stops future saves and leaves existing snapshots in place.
+2. In History, select a saved call and click **Send to notebook**. Run the
+   new cell to verify the checksum and load the saved MCP result. From an
+   agent, use `gusnb connector history` and `gusnb connector import ID`.
+   The import adds a cell without running it or repeating the external call.
+3. Use the generated variable in your analysis. Run the dependent cells in
+   that kernel. Copy the output with provenance or use `gusnb export-output`.
+   Expand **Data sources** in the HTML figure to inspect the retrieval and
+   linked cells. The report includes source metadata. Re-running the loader
+   also requires the original local snapshot.
+
+GusNotebook infers downstream references from Python variable reads and
+assignments in executed cells. Manual copy and paste, dynamic code, modified
+loaders, mutations and external files can break the chain. A kernel restart
+clears live bindings. Run the loader and dependent cells again to rebuild them.
 
 ## Pi with local or network models
 

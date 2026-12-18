@@ -15,7 +15,7 @@ def file_revision(info):
                 device=info.st_dev, inode=info.st_ino)
 
 
-def inspect_source(path, *, schema=True):
+def inspect_source(path, *, schema=True, include_rows=False):
     """Read at most a CSV header or Parquet metadata, regardless of file size."""
     path = Path(path).expanduser()
     if not path.is_absolute():
@@ -28,6 +28,7 @@ def inspect_source(path, *, schema=True):
             if not stat.S_ISREG(before.st_mode):
                 raise ProjectError("Approved input must be a regular file")
             columns = []
+            extra = {}
             suffix = path.suffix.lower()
             if schema and suffix == ".csv":
                 prefix = stream.read(1024 * 1024)
@@ -42,7 +43,11 @@ def inspect_source(path, *, schema=True):
                 columns = [{"name": column, "type": "CSV (inferred during execution)"} for column in header]
             elif schema and suffix == ".parquet":
                 import pyarrow.parquet as pq
-                columns = [{"name": field.name, "type": str(field.type)} for field in pq.read_schema(stream)]
+                metadata = pq.read_metadata(stream)
+                if include_rows:
+                    extra["rows"] = metadata.num_rows
+                columns = [{"name": field.name, "type": str(field.type)}
+                           for field in metadata.schema.to_arrow_schema()]
             if schema and suffix in {".csv", ".parquet"} and (not columns or len(columns) > 1000):
                 raise ProjectError("Input must have 1 to 1,000 columns")
             after = os.fstat(stream.fileno())
@@ -50,7 +55,7 @@ def inspect_source(path, *, schema=True):
             if file_revision(before) != file_revision(after) or file_revision(after) != file_revision(current):
                 raise ProjectError("Input changed while checking its metadata; try again")
     return dict(path=str(path), storage="reference", size=before.st_size, suffix=suffix,
-                schema=columns, file_revision=file_revision(before))
+                schema=columns, file_revision=file_revision(before), **extra)
 
 
 def revision(source):

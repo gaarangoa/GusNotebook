@@ -4,6 +4,8 @@ import json
 import os
 import re
 import secrets
+import sys
+from pathlib import Path
 import threading
 import time
 from http.client import HTTPException
@@ -14,6 +16,7 @@ from urllib.request import Request, parse_http_list, parse_keqv_list
 from . import connector_auth as auth
 from .connector_auth import ConnectorError, open_request
 from .connector_relay import Relay
+from .connector_history import History
 from .persistence import atomic_write
 
 
@@ -130,7 +133,7 @@ def check(item, token=None, challenge=None):
                         challenge.update(parse_keqv_list(parse_http_list(value[7:])))
                     except ValueError:
                         pass
-            return "auth-required"
+            return "forbidden" if exc.code == 403 else "auth-required"
         raise ConnectorError(f"HTTP {exc.code}. Check the MCP endpoint.") from None
     except (OSError, HTTPException):
         raise ConnectorError("Could not reach this server from GusNotebook. Check its URL and network.") from None
@@ -183,13 +186,18 @@ def launch_args(kind, servers):
 
 class Connectors:
     """One library per app state directory. Proposals live only as long as their chat."""
-    def __init__(self, path, publish=None):
+    def __init__(self, path, publish=None, store=None):
         self.path = path
+        self.store = store
         self.lock = threading.RLock()
         self.pending = {}
         self.flows = {}
+        # Relay URLs live for this process only. Store session preferences on
+        # disk without having to rewrite the library when a new agent starts.
+        self._links = {}
         self.credentials = auth.Credentials(path.parent / "connector-credentials")
         self.relay = Relay(self)
+        self.history = History(path.parent / "connector-history")
         self.refresh_lock = threading.Lock()
         self.publish = publish
 
@@ -202,12 +210,17 @@ class Connectors:
                 if not isinstance(row, dict) or not isinstance(row.get("enabled"), bool):
                     raise ValueError()
                 item = proposal(dict(row, bearer=bool(row.get("token_env"))))
+                grants = row.get("workspaces", {})
+                if not isinstance(grants, dict) or any(
+                        not isinstance(g, dict) or not isinstance(g.get("enabled", True), bool)
+                        or not isinstance(g.get("snapshots", False), bool) for g in grants.values()):
+                    raise ValueError()
                 if "credential" in row:
                     self.credentials.path(row["credential"])
                     if row.get("auth") not in ("oauth", "token") or not auth.secure(item["url"]):
                         raise ValueError()
                 if (name != item["name"] or row.get("token_env") != item.get("token_env")
-                        or row.get("status") not in ("verified", "registered", "missing-token", "auth-required", "failed")):
+                        or row.get("status") not in ("verified", "registered", "missing-token", "auth-required", "forbidden", "failed")):
                     raise ValueError()
             return rows
         except FileNotFoundError:
@@ -216,71 +229,79 @@ class Connectors:
             raise ConnectorError("Cannot read connectors.json. Check the GusNotebook state directory.") from None
 
     def _save(self, rows):
-        previous = self._load()
-        owned = {server_id(row) for row in previous.values()}
-        self._pi_config(self._servers(rows, "pi"), owned)
-        try:
-            atomic_write(self.path, json.dumps(rows, indent=2) + "\n", mode=0o600)
-        except OSError:
-            self._pi_config(self._servers(previous, "pi"), {server_id(row) for row in rows.values()})
-            raise
+        atomic_write(self.path, json.dumps(rows, indent=2) + "\n", mode=0o600)
 
-    def _servers(self, rows, kind):
-        servers = {}
-        for item in rows.values():
-            if not item["enabled"] or item["status"] not in ("verified", "registered"):
-                continue
-            if item.get("credential"):
-                if not self.credentials.available(item):
-                    continue
-                item = dict(item, url=self.relay.url(item["credential"]), token_env=self._relay_env(item))
-            elif item.get("token_env") and not os.environ.get(item["token_env"]):
-                continue
-            servers[server_id(item)] = server_config(item, kind)
-        return servers
+    def session(self, workspace=None):
+        session = self.store and (self.store.get(workspace) if workspace else self.store.current())
+        if not session:
+            raise ConnectorError("Choose an existing session.")
+        return session
+
+    def _new(self, item, status, workspace):
+        self.session(workspace)
+        return dict(item, enabled=True, status=status, workspaces={})
 
     @staticmethod
-    def _relay_env(item):
-        return "GUSNB_LINK_" + item["credential"].upper()
+    def _enabled(item, scope):
+        # Previous releases stored a global enabled flag. Honor an explicit
+        # global disable until the user opts back in for an individual session.
+        grant = item.get("workspaces", {}).get(scope)
+        return item["enabled"] if grant is None else grant.get("enabled", True)
 
-    def environment(self):
-        with self.lock:
-            return {self._relay_env(item): self.relay.key_for(item["credential"])
-                    for item in self._load().values() if item.get("credential")
-                    and item["enabled"] and item["status"] == "verified" and self.credentials.available(item)}
+    def _granted(self, workspace):
+        scope = self.session(workspace).connector_scope
+        for item in self._load().values():
+            if not self._enabled(item, scope) or item["status"] not in ("verified", "registered"):
+                continue
+            if item.get("credential") and not self.credentials.available(item):
+                continue
+            if item.get("token_env") and not os.environ.get(item["token_env"]):
+                continue
+            link = (scope, item["name"])
+            if link not in self._links:
+                self._links[link] = secrets.token_hex(16)
+            yield item, self._links[link]
 
-    def servers(self, kind):
+    def resolve(self, key):
         with self.lock:
-            rows = self._load()
-            servers = self._servers(rows, kind)
-            if kind == "pi" and rows:
-                self._pi_config(servers, {server_id(row) for row in rows.values()})
+            for (scope, name), link in self._links.items():
+                if link != key:
+                    continue
+                item = self._load().get(name)
+                session = next((s for s in self.store.all() if s.connector_scope == scope), None)
+                if (session and item and self._enabled(item, scope)
+                        and item["status"] in ("verified", "registered")):
+                    return item, session, item.get("workspaces", {}).get(scope, {})
+                break
+        raise ConnectorError("This session no longer has access to the connector.")
+
+    def environment(self, kind, workspace=None):
+        with self.lock:
+            return {"GUSNB_LINK_" + key.upper(): self.relay.key_for(key, kind)
+                    for _, key in self._granted(workspace)}
+
+    def servers(self, kind, workspace=None):
+        with self.lock:
+            servers = {}
+            for item, key in self._granted(workspace):
+                env = "GUSNB_LINK_" + key.upper()
+                url = self.relay.url(key, kind)
+                if "stdio" in item:
+                    bridge = Path(__file__).with_name("connector_stdio.py")
+                    item = dict(item, stdio=[sys.executable, "-I", "-u", str(bridge), url, env, *item["stdio"]])
+                else:
+                    item = dict(item, url=url, token_env=env)
+                servers[server_id(item)] = server_config(item, kind)
             return servers
 
-    def _pi_config(self, servers, owned):
-        # Pi uses GusNotebook's private agent directory. Keep unrelated entries.
-        path = self.path.parent / "pi" / "mcp.json"
-        try:
-            config = json.loads(path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            config = {}
-        except ValueError:
-            raise ConnectorError("Cannot read GusNotebook's Pi mcp.json. Check its JSON syntax.") from None
-        if not isinstance(config, dict) or not isinstance(config.get("mcpServers", {}), dict):
-            raise ConnectorError("Check the MCP configuration in GusNotebook's Pi directory.")
-        existing = config.get("mcpServers", {})
-        merged = {k: v for k, v in existing.items() if k not in owned}
-        if merged.keys() & servers.keys():
-            raise ConnectorError("An existing Pi server already uses this name. Choose a different name.")
-        merged.update(servers)
-        if existing != merged:
-            config["mcpServers"] = merged
-            atomic_write(path, json.dumps(config, indent=2) + "\n", mode=0o600)
-
-    def records(self):
+    def records(self, workspace=None):
+        scope = self.session(workspace).connector_scope
         with self.lock:
             rows = list(self._load().values())
             for item in rows:
+                item["enabled"] = self._enabled(item, scope)
+                grant = item.pop("workspaces", {}).get(scope, {})
+                item["snapshots"] = item["enabled"] and grant.get("snapshots", False)
                 if item.get("credential"):
                     if not self.credentials.available(item):
                         item["status"] = "auth-required"
@@ -317,7 +338,7 @@ class Connectors:
             if row.get("url", row.get("stdio")) == item.get("url", item.get("stdio")):
                 raise ConnectorError("This server is already registered as " + row["name"] + ".")
 
-    def approve(self, terminal, request_id, revision):
+    def approve(self, terminal, request_id, revision, workspace=None):
         with self.lock:
             request = self._request(terminal, request_id)
             if not revision or request.get("revision") != revision:
@@ -329,11 +350,11 @@ class Connectors:
                 raise ConnectorError("The proposal changed. Review it again.")
             rows = self._load()
             self._unique(item, rows)
-            saved = dict(item, enabled=True, status=status)
+            saved = self._new(item, status, workspace)
             rows[item["name"]] = saved
             self._save(rows)
             del self.pending[terminal]
-            return saved
+            return dict(item, status=status, enabled=True, snapshots=False)
 
     def cancel(self, terminal, request_id=None):
         with self.lock:
@@ -341,17 +362,17 @@ class Connectors:
                 self._request(terminal, request_id)
             self.pending.pop(terminal, None)
 
-    def add(self, name, url):
+    def add(self, name, url, workspace=None):
         item = proposal({"name": name, "url": url})
         with self.lock:
             self._unique(item, self._load())
-        saved = dict(item, enabled=True, status=check(item))
+        saved = self._new(item, check(item), workspace)
         with self.lock:
             rows = self._load()
             self._unique(item, rows)
             rows[name] = saved
             self._save(rows)
-        return saved
+        return dict(item, status=saved["status"], enabled=True, snapshots=False)
 
     def _target(self, name, url):
         with self.lock:
@@ -371,7 +392,7 @@ class Connectors:
             if rows.get(name) != item:
                 raise ConnectorError("Connector changed. Reopen it and try again.")
             ref = secrets.token_hex(16)
-            rows[name] = dict(name=name, url=item["url"], enabled=item["enabled"],
+            rows[name] = dict(name=name, url=item["url"], enabled=item["enabled"], workspaces=item.get("workspaces", {}),
                               credential=ref, auth=method, status="verified")
             self.credentials.save(ref, data)
             try:
@@ -413,7 +434,7 @@ class Connectors:
     def _by_ref(self, ref):
         with self.lock:
             for item in self._load().values():
-                if item.get("credential") == ref and item["enabled"] and item["status"] == "verified":
+                if item.get("credential") == ref and item["status"] == "verified":
                     return item
         raise ConnectorError("Connector unavailable.")
 
@@ -448,30 +469,42 @@ class Connectors:
                         self.credentials.save(ref, data)
             return item["url"], data["access_token"]
 
-    def change(self, name, action):
+    def change(self, name, action, workspace=None):
         with self.lock:
             rows = self._load()
             item = rows.get(name)
             if not item:
                 raise ConnectorError("Connector no longer exists.")
-            if action in ("enable", "disable"):
-                item["enabled"] = action == "enable"
+            if action in ("enable", "disable", "save-results", "metadata-only"):
+                scope = self.session(workspace).connector_scope
+                grants = item.setdefault("workspaces", {})
+                if action == "disable":
+                    grants[scope] = {"enabled": False}
+                elif action == "enable":
+                    grants.setdefault(scope, {})["enabled"] = True
+                elif self._enabled(item, scope):
+                    grants.setdefault(scope, {})["snapshots"] = action == "save-results"
+                else:
+                    raise ConnectorError("Enable this connector in this session first.")
             elif action == "remove":
                 del rows[name]
             elif action == "disconnect" and item.get("credential"):
-                rows[name] = dict(name=name, url=item["url"], enabled=item["enabled"], status="auth-required")
+                rows[name] = dict(name=name, url=item["url"], enabled=item["enabled"], workspaces=item.get("workspaces", {}), status="auth-required")
             elif action != "check":
                 raise ConnectorError("Unknown connector action.")
             if action != "check":
                 self._save(rows)
                 self.flows.pop(name, None)
+                if action == "disable":
+                    self._links.pop((scope, name), None)
                 if action in ("remove", "disconnect"):
+                    self._links = {pair: key for pair, key in self._links.items() if pair[1] != name}
                     self.credentials.forget(item)
                 return
         try:
             token = None
             if item.get("credential"):
-                if item["status"] == "verified" and item["enabled"]:
+                if item["status"] == "verified":
                     token = self.access(item["credential"])[1]
                 else:
                     token = self.credentials.read(item)["access_token"]
@@ -485,6 +518,10 @@ class Connectors:
                 if rows.get(name, {}).get("status") == "auth-required":
                     raise ConnectorError("Sign in again in Connectors.")
                 raise ConnectorError("The connector changed while checking it.")
+            if status == "forbidden" and item["status"] == "verified":
+                # Discovery may be denied even though other operations still work.
+                failure = "Permission denied during discovery. Existing access was kept."
+                status = "verified"
             rows[name]["status"] = status
             if failure:
                 rows[name]["error"] = failure

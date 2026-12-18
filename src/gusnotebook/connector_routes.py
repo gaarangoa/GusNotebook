@@ -23,6 +23,16 @@ def storage_error(exc):
     return jsonify(error="Cannot save connectors in the GusNotebook state directory."), 500
 
 
+def workspace():
+    session = state().connectors.session(request.headers.get("X-Session-Id"))
+    terminal = request.headers.get("X-Terminal-Id")
+    if terminal:
+        term = state().terms.get(terminal)
+        if not term or not term.alive or term.workspace != session.id:
+            raise ConnectorError("Terminal does not belong to this session.")
+    return session
+
+
 def live_chat(terminal):
     term = state().terms.get(terminal)
     return (term and term.alive and term.kind in AGENT_KINDS and term.workspace
@@ -43,9 +53,15 @@ def browser():
 @connector_routes.get("/api/connectors")
 def index():
     library = state().connectors
+    terminal = request.headers.get("X-Terminal-Id")
+    if terminal and not live_chat(terminal):
+        return jsonify(connectors=[], pending=[])
     with library.lock:
         pending = [row for row in library.pending.values() if live_chat(row["terminal"])]
-    return jsonify(connectors=library.records(), pending=pending)
+    rows = library.records(workspace().id)
+    if terminal:
+        rows = [r for r in rows if r["enabled"]]
+    return jsonify(connectors=rows, pending=pending)
 
 
 @connector_routes.post("/api/connectors/propose")
@@ -65,14 +81,14 @@ def setup():
     data = body()
     terminal = data.get("terminal")
     if not isinstance(terminal, str) or not live_chat(terminal):
-        return jsonify(error="Select a running agent chat in this workspace."), 409
+        return jsonify(error="Select a running agent chat in this session."), 409
     library = state().connectors
     action = data.get("action")
     if action == "begin":
         pending = library.begin(terminal, data.get("source"))
         result = dict(id=pending["id"], source=pending["source"])
     elif action == "approve":
-        result = library.approve(terminal, data.get("id"), data.get("revision"))
+        result = library.approve(terminal, data.get("id"), data.get("revision"), workspace().id)
     elif action == "cancel" and data.get("id"):
         library.cancel(terminal, data["id"])
         result = dict(status="canceled")
@@ -86,7 +102,7 @@ def setup():
 def manage(name):
     if not browser():
         return jsonify(error="Manage connectors in the sidebar."), 403
-    state().connectors.change(name, body().get("action"))
+    state().connectors.change(name, body().get("action"), workspace().id)
     state().bus.publish("connectors_changed")
     return jsonify(status="ok")
 
@@ -96,7 +112,7 @@ def register():
     if not browser():
         return jsonify(error="Add connectors in GusNotebook."), 403
     data = body()
-    saved = state().connectors.add(data.get("name"), data.get("url"))
+    saved = state().connectors.add(data.get("name"), data.get("url"), workspace().id)
     state().bus.publish("connectors_changed")
     return jsonify(saved)
 
@@ -129,3 +145,22 @@ def callback(issuer):
     response = make_response(render_template("connector_callback.html"))
     response.headers["Content-Security-Policy"] = "default-src 'none'; script-src 'self'; base-uri 'none'"
     return response
+
+
+@connector_routes.get("/api/connectors/activity")
+def activity():
+    return jsonify(events=list(state().connectors.history.recent(workspace(), 40)))
+
+
+@connector_routes.post("/api/connectors/activity/<key>/import")
+def import_result(key):
+    from .app import doc_key, get_nb
+    from .connector_lineage import loader
+    session = workspace()
+    target = doc_key()
+    if target not in session.tabs or target not in state().notebooks.paths():
+        raise ConnectorError("Open a notebook in this session first.")
+    event, path = state().connectors.history.snapshot(session, key)
+    source, variable, context = loader(event, path)
+    cell = get_nb(target).add_cell(source=source, after=body().get("after"), audit_context=context)
+    return jsonify(id=cell["id"], variable=variable, notebook=target)

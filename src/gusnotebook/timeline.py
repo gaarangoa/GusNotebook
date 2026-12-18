@@ -53,6 +53,7 @@ class Timeline:
 
     def __init__(self, runtime, session, query):
         self.runtime = runtime
+        self.active_session = session
         self.mode = query.get("mode", "folder")
         if self.mode not in {"folder", "session", "document"}:
             raise ValueError("Choose Folder, Session or Document.")
@@ -231,6 +232,7 @@ class Timeline:
             revisions = {}
             entries = ((cell.get("id"), event) for cell in cells for event in cellhistory.entries(cell))
             origin = "Cell history"
+        copied = {}
         for cid, e in entries:
             kind = text(e.get("kind"), 70)
             key = (path, cid, e["id"])
@@ -259,7 +261,15 @@ class Timeline:
                 lines = [text(out.get("text") or out.get("data", {}).get("text/plain"))
                          for out in outputs if isinstance(out, dict)]
                 body = "\n".join(filter(None, [body, *lines]))
-            self.add(key, kind, e.get("at"), actor, title, origin, **target, body=body,
+            sources = e.get("mcp_sources") or []
+            if isinstance(e.get("retrieval"), dict):
+                sources = [e["retrieval"]]
+            refs = [text(x.get("id"), 64) for x in sources if isinstance(x, dict)] if isinstance(sources, list) else []
+            if kind == "copy":
+                copied[text(e.get("snapshot_id"))] = refs
+            elif kind == "export":
+                refs = copied.get(text(e.get("snapshot_id")), [])
+            self.add(key, kind, e.get("at"), actor, title, origin, **target, body=body, retrievals=refs,
                      session=text(e.get("session"), 256), request_id=text(e.get("request_id"), 256),
                      before=before, after=after, snapshot=text(e.get("snapshot_id"), 256),
                      run=text(e.get("run_id") or e.get("producing_run_id"), 256),
@@ -408,10 +418,27 @@ class Timeline:
         except (OSError, GitError):
             self.warnings.add("Git history is unavailable.")
 
+    def _connectors(self):
+        if self.mode == "document":
+            return
+        session = self.active_session
+        for event in self.runtime.connectors.history.recent(session):
+            details = {k: event[k] for k in ("endpoint", "tool", "arguments", "dataset", "version", "sha256")
+                       if k in event}
+            label = f'{event["connector"]} · {event["tool"]}'
+            if event["status"] != "completed":
+                label += " · " + event["status"]
+            self.add(("mcp", event["id"]), "mcp", event["at"], "MCP", label,
+                     f'Connector · {event["agent"].capitalize()}', folder=event["folder"], session=session.id,
+                     body=json.dumps(details, indent=2, ensure_ascii=False),
+                     retrievals=[event["id"]], saved=event["saved"], connector=event["connector"],
+                     status=event["status"])
+
     def read(self):
         self._projects()
         if self.mode == "document" and self.document and self.document not in self.files:
             raise ValueError("Choose a known workspace document.")
+        self._connectors()
         self._notebooks()
         self._recordings()
         self._conversations()

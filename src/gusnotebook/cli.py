@@ -306,7 +306,44 @@ def cmd_skill(args):
         print(f"More available with --offset {page['next_offset']}")
 
 
+def cmd_data(args):
+    if args.action == "sources":
+        for item in call("/api/data/sources")["sources"]:
+            mode = "default" if item["default"] else "writable" if item["writable"] else "read-only"
+            print(item["name"], mode, item["path"], sep="\t")
+        return
+    if args.action == "save":
+        print(call("/api/data/save", "POST", dict(retrieval=args.retrieval, path=args.path))["absolute"])
+        return
+    if args.action == "register":
+        result = call("/api/data/register", "POST", dict(path=args.path, note=args.note))
+        print(result["absolute"])
+        return
+    if args.action == "info":
+        result = call("/api/data/info?" + urllib.parse.urlencode(dict(path=args.path)))
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return
+    params = dict(path=args.path or "", q=getattr(args, "query", ""), offset=args.offset, limit=50)
+    result = call("/api/data/list?" + urllib.parse.urlencode(params))
+    roots = {row["id"]: row["path"] for row in call("/api/data/sources")["sources"]}
+    for item in result["items"]:
+        print(pathlib.Path(roots[item["source"]]) / item["path"], "/" if item["folder"] else item["size"], sep="\t")
+    if result["more"]:
+        print("More results. Use --offset", args.offset + len(result["items"]))
+    if result["truncated"] or result["skipped"]:
+        print("Partial results. Narrow the folder or check source availability.")
+
+
 def cmd_connector(args):
+    if args.action == "history":
+        for e in call("/api/connectors/activity")["events"]:
+            print(e["id"], e["connector"], e["tool"], "saved" if e["saved"] else e["status"])
+        return
+    if args.action == "import":
+        key = urllib.parse.quote(args.retrieval, safe="")
+        cell = call("/api/connectors/activity/" + key + "/import", "POST", {})
+        print("Added", cell["id"], "· Run this cell to load", cell["variable"])
+        return
     if args.action == "list":
         for item in call("/api/connectors")["connectors"]:
             status = item["status"] if item["enabled"] else "disabled"
@@ -643,10 +680,32 @@ def main():
     skill.add_argument("--offset", type=int, default=0)
     skill.set_defaults(fn=cmd_skill)
 
+    data = sub.add_parser("data", help="browse the data catalog and save connector results",
+                          description="Use absolute paths in registered folders or paths relative to the default.")
+    data.set_defaults(fn=cmd_data)
+    actions = data.add_subparsers(dest="action", required=True)
+    actions.add_parser("sources", help="list sources and the default save folder")
+    for name in ("list", "search"):
+        action = actions.add_parser(name, help="list a folder" if name == "list" else "find names across sources")
+        if name == "search":
+            action.add_argument("query")
+        action.add_argument("path", nargs="?")
+        action.add_argument("--offset", type=int, default=0)
+    actions.add_parser("info", help="inspect file metadata").add_argument("path")
+    registered = actions.add_parser("register", help="record an existing file without copying it")
+    registered.add_argument("path")
+    registered.add_argument("--note", default="")
+    saved = actions.add_parser("save", help="save a connector result in the default source")
+    saved.add_argument("retrieval", help="ID from gusnb connector history")
+    saved.add_argument("path", nargs="?", help="relative JSON filename, defaults to incoming/")
+
     connector = sub.add_parser("connector", help="list MCP servers or propose one for chat review")
     connector.set_defaults(fn=cmd_connector)
     actions = connector.add_subparsers(dest="action", required=True)
     actions.add_parser("list", help="list registered servers and their status")
+    actions.add_parser("history", help="recent tool calls and saved results in this session")
+    imported = actions.add_parser("import", help="add a saved result to a notebook without executing it")
+    imported.add_argument("retrieval", help="saved retrieval ID from gusnb connector history")
     proposed = actions.add_parser("propose", help="send a proposal to the chat that requested setup")
     proposed.add_argument("request", help="setup ID from the chat")
     proposed.add_argument("name", help="short lowercase name, e.g. research-docs")

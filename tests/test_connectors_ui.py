@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -17,6 +18,15 @@ import json, os, re, subprocess, sys, tty
 from pathlib import Path
 tty.setraw(0)
 Path('launch.json').write_text(json.dumps(sys.argv))
+if any(arg.startswith('mcp_servers.gusnb_research.url=') for arg in sys.argv):
+    from urllib.request import Request, urlopen
+    config = {arg.split('=',1)[0].split('.')[-1]:json.loads(arg.split('=',1)[1])
+              for arg in sys.argv if arg.startswith('mcp_servers.gusnb_research.')}
+    call = dict(jsonrpc='2.0', id=1, method='tools/call',
+                params=dict(name='get_samples', arguments={'studyId':'demo-study','gene':'TP53'}))
+    headers = {'Authorization':'Bearer ' + os.environ[config['bearer_token_env_var']]}
+    with urlopen(Request(config['url'], json.dumps(call).encode(), headers)) as response:
+        response.read()
 os.write(1, b'\x1b[?2004hReady\r\n')
 data = b''
 while True:
@@ -134,16 +144,78 @@ def main():
             expect(draft).to_have_value('Keep this draft')
             assert mcp.requests == [('/mcp', method, None) for method in ('initialize', 'notifications/initialized', 'tools/list')]
             page.click('.connector-item summary')
+            expect(page.get_by_label('Use in this session', exact=True)).to_be_checked()
+            expect(page.locator('[data-results]')).not_to_be_checked()
             page.click('#connector-new')
             page.fill('#connector-source','https://example.com/mcp')
             page.screenshot(path='/tmp/GusNotebook-connectors.png')
             page.click('#connector-cancel')
+            page.click('[data-results]')
+            page.click('#ask-ok')
+            page.wait_for_function("document.querySelector('[data-results]:enabled:checked')")
             page.click('#new-chat')
             page.click('#agent-menu [data-kind=codex][data-action=new]')
             page.wait_for_function('terms.length === 3 && findTerm(activeTerm).ws.readyState === 1')
             expect(page.locator('.term-host.on .xterm-rows')).to_contain_text('Ready')
             args = json.loads((work / 'launch.json').read_text())
-            assert 'mcp_servers.gusnb_research.url=' + json.dumps(mcp.url + '/mcp') in args
+            assert 'mcp_servers.gusnb_research.url="http://127.0.0.1:' in ' '.join(args)
+            assert mcp.url + '/mcp' not in ' '.join(args)
+            page.click('.connector-item [data-action=history]')
+            expect(page.locator('#timeline-detail')).to_contain_text('demo-study')
+            page.screenshot(path='/tmp/GusNotebook-retrieval.png')
+            page.click('[data-save-result]')
+            expect(page.locator('#catalog-save')).to_be_disabled()
+            page.click('#catalog-new')
+            data_folder = work / 'data'
+            data_folder.mkdir()
+            page.fill('#catalog-path', str(data_folder))
+            page.click('#catalog-apply')
+            expect(page.locator('#catalog-save')).to_be_enabled()
+            page.fill('#catalog-filename', 'raw/research.json')
+            page.screenshot(path='/tmp/GusNotebook-data-export.png')
+            page.click('#catalog-save')
+            expect(page.locator('#catalog-back')).not_to_be_visible()
+            assert 'Hello from the connector' in (data_folder / 'raw/research.json').read_text()
+            page.click('[data-save-result]')
+            page.fill('#catalog-filename', 'raw/research.json')
+            page.click('#catalog-save')
+            expect(page.locator('#catalog-error')).to_contain_text('already exists')
+            page.keyboard.press('Escape')
+            page.click('[data-import-result]')
+            page.wait_for_function("cells.some(c => c.source.startsWith('# Saved MCP result'))")
+            page.screenshot(path='/tmp/GusNotebook-import.png')
+            # Use synchronous cell runs and the same HTML snapshot builder as Copy.
+            entry = page.evaluate("cells.find(c => c.source.startsWith('# Saved MCP result'))")
+            variable = next(line.split()[0] for line in entry['source'].splitlines() if '= json.loads' in line)
+            http = page.context.request
+            headers = {'X-Session-Id':page.evaluate('currentSession')}
+            assert http.post(url + 'api/cells/' + entry['id'] + '/run', headers=headers, data={}).ok
+            final = http.post(url + 'api/cells', headers=headers, data={'source':f"len({variable}['content'])"}).json()
+            assert http.post(url + 'api/cells/' + final['id'] + '/run', headers=headers, data={}).ok
+            exported = page.evaluate("""async id => {
+              const c = (await api('/api/notebook')).cells.find(c => c.id === id);
+              const history = (await api('/api/cells/' + id + '/history')).events;
+              return provenanceHtml(c, {mime:'text/plain', source:'1'}, {history}).html;
+            }""", final['id'])
+            assert 'data-gusnb-sources' in exported and 'demo-study' in exported
+            assert 'Hello from the connector' not in exported
+            report = browser.new_page()
+            report.set_content(exported)
+            report.click('details[data-gusnb-sources] summary')
+            expect(report.locator('[data-gusnb-sources]')).to_contain_text(entry['id'])
+            report.close()
+            # An agent can export the same saved result without contacting the MCP server again.
+            retrieval = page.evaluate("(async () => (await api('/api/connectors/activity')).events[0].id)()")
+            destination = subprocess.check_output(
+                [sys.executable, '-m', 'gusnotebook.cli', 'data', 'save', retrieval], text=True).strip()
+            assert Path(destination).parent == data_folder.resolve() / 'incoming'
+            assert Path(destination).read_bytes() == (data_folder / 'raw/research.json').read_bytes()
+            page.click('#sidebar-data')
+            page.locator('#catalog-tree').get_by_text('raw').click()
+            page.locator('#catalog-files').get_by_text('research.json').click()
+            expect(page.locator('#catalog-info')).to_contain_text('demo-study')
+            page.click('#catalog-insert')
+            page.wait_for_function("cells.some(c => c.source.includes('/raw/research.json') && c.source.includes('sha256'))")
             page.set_viewport_size({'width':375, 'height':780})
             page.click('#sidebar-connectors')
             expect(page.locator('.connector-item')).to_be_visible()
@@ -166,7 +238,8 @@ def main():
             assert page.evaluate('terms.length') == 3
             page.click('.term-host.on .connector-review [data-action=cancel]')
             expect(confirm).to_be_hidden()
-            assert mcp.requests == [('/mcp', method, None) for method in ('initialize', 'notifications/initialized', 'tools/list')]
+            assert mcp.requests == [('/mcp', method, None) for method in
+                                    ('initialize', 'notifications/initialized', 'tools/list', 'tools/call')]
             assert not errors, errors
             browser.close()
             print('PASS: MCP setup, chat-scoped approval, reconnect, new launch and mobile management')

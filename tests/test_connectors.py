@@ -69,6 +69,12 @@ class MCPServer(BaseHTTPRequestHandler):
             self.send_header('Location', self.server.url + '/mcp')
             self.end_headers()
             return
+        if (message.get("params", {}).get("name") == "denied" or
+                (message["method"] == "tools/list" and getattr(self.server, "deny_list", False))):
+            self.send_response(403)
+            self.send_header("WWW-Authenticate", 'Bearer error="insufficient_scope"')
+            self.end_headers()
+            return
         if self.path == '/auth' and self.headers.get('Authorization') != 'Bearer test-key':
             self.send_error(401)
             return
@@ -223,24 +229,28 @@ class ConnectorTests(unittest.TestCase):
         self.assertEqual(self.mcp.requests, [('/stream', m, None) for m in
                                              ('initialize', 'notifications/initialized', 'tools/list')])
         self.assertFalse(self.current()['pending'])
-        self.assertEqual(connectors.Connectors(self.state / 'connectors.json').records(), self.current()['connectors'])
+        self.assertEqual(connectors.Connectors(self.state / 'connectors.json', store=self.runtime.store).records(), self.current()['connectors'])
         self.client.post('/api/settings', json={'pi_model': 'small'})
         pi_file = self.state / 'pi' / 'mcp.json'
         pi_file.parent.mkdir(exist_ok=True)
         pi_file.write_text('{"mcpServers":{"other":{"enabled":false}}}')
         with self.app.app_context():
             codex = terminals.command_for('codex')
-            self.assertIn('mcp_servers.gusnb_demo.url=' + json.dumps(endpoint), codex)
+            self.assertIn('mcp_servers.gusnb_demo.url="http://127.0.0.1:', ' '.join(codex))
+            self.assertNotIn(endpoint, str(codex))
             claude = terminals.command_for('claude')
-            self.assertEqual(json.loads(claude[claude.index('--mcp-config') + 1])['mcpServers']['gusnb_demo'],
-                             {'type':'http', 'url':endpoint})
+            config = json.loads(claude[claude.index('--mcp-config') + 1])['mcpServers']['gusnb_demo']
+            self.assertEqual(config['type'], 'http')
+            self.assertTrue(config['url'].endswith('/claude'))
             pi = terminals.command_for('pi')
             self.assertNotIn('--no-mcp', pi)
             self.assertIn('builtin:mcp', pi)
             self.assertIn('builtin:tool-search', pi)
             self.assertIn('tool_search', pi[pi.index('--tools') + 1])
-            self.assertEqual(json.loads(pi_file.read_text())['mcpServers']['gusnb_demo'],
-                             {'url':endpoint, 'exposure':'deferred', 'description':'demo'})
+            private = Path(pi[pi.index('--agent-dir')+1]) / 'mcp.json'
+            config = json.loads(private.read_text())['mcpServers']['gusnb_demo']
+            self.assertEqual(config['exposure'], 'deferred')
+            self.assertTrue(config['url'].endswith('/pi'))
             self.assertEqual(terminals.command_for('shell'), terminals.SHELL_COMMAND)
             self.manage('disable')
             self.assertEqual(json.loads(pi_file.read_text())['mcpServers'], {'other':{'enabled':False}})
@@ -262,7 +272,8 @@ class ConnectorTests(unittest.TestCase):
             self.assertEqual(self.current()['connectors'][0]['status'], 'verified')
             for provider in ['pi', 'codex', 'claude']:
                 config = self.runtime.connectors.servers(provider)
-                self.assertIn(variable, str(config))
+                self.assertIn('GUSNB_LINK_', str(config))
+                self.assertNotIn(variable, str(config))
                 self.assertNotIn('test-key', str(config))
             self.assertNotIn('test-key', str(self.current()))
             self.assertNotIn('test-key', (self.state / 'connectors.json').read_text())
@@ -273,8 +284,8 @@ class ConnectorTests(unittest.TestCase):
         self.assertEqual(self.register(stdio=args)['status'], 'registered')
         for provider in ['pi', 'codex', 'claude']:
             config = self.runtime.connectors.servers(provider)['gusnb_demo']
-            self.assertEqual(config['command'], 'touch')
-            self.assertEqual(config['args'], args[1:])
+            self.assertEqual(config['args'][-2:], args)
+            self.assertIn('connector_stdio.py', str(config))
         self.assertFalse(marker.exists())
 
     def auth(self, action, headers=None, **values):
@@ -294,22 +305,22 @@ class ConnectorTests(unittest.TestCase):
         for bad in ('bad header\r\n', 'invalid', None):
             self.assertEqual(self.auth('token', url=url, token=bad).status_code, 400)
         self.assertEqual(self.auth('token', url=url + 'other', token='test-key').status_code, 400)
-        self.assertFalse(library.environment())
+        self.assertFalse(library.environment('pi'))
         self.assertEqual(self.auth('token', url=url, token='test-key').status_code, 200)
         self.assertEqual(self.current()['connectors'][0]['auth'], 'token')
         credential, = (self.state / 'connector-credentials').iterdir()
         self.assertEqual(credential.stat().st_mode & 0o777, 0o600)
-        self.assertNotIn('test-key', str(self.current()) + str(library.environment()))
+        self.assertNotIn('test-key', str(self.current()) + str(library.environment('pi')))
         self.assertNotIn('test-key', (self.state / 'connectors.json').read_text())
-        self.assertNotIn('test-key', (self.state / 'pi/mcp.json').read_text())
+        self.assertFalse((self.state / 'pi/mcp.json').exists())
         for kind in ('codex', 'claude', 'pi'):
             config = library.servers(kind)['gusnb_demo']
             self.assertNotIn('test-key', str(config))
-            self.assertIn(next(iter(library.environment())), str(config))
+            self.assertIn(next(iter(library.environment('pi'))), str(config))
         request = Request(config['url'], json.dumps(dict(jsonrpc='2.0', id=1, method='tools/list')).encode())
         with self.assertRaises(HTTPError):
             urlopen(request)
-        request.add_header('Authorization', 'Bearer ' + next(iter(library.environment().values())))
+        request.add_header('Authorization', 'Bearer ' + next(iter(library.environment('pi').values())))
         with urlopen(request) as stream:
             self.assertEqual(json.load(stream)['result']['tools'][0]['name'], 'hello')
         self.assertEqual(self.mcp.requests[-1], ('/auth', 'tools/list', 'Bearer test-key'))
@@ -351,20 +362,20 @@ class ConnectorTests(unittest.TestCase):
         url = self.mcp.url + '/auth'
         self.register(url=url, bearer=True)
         self.assertEqual(self.auth('token', url=url, token='test-key').status_code, 200)
-        lib = connectors.Connectors(self.state / 'connectors.json')
+        lib = connectors.Connectors(self.state / 'connectors.json', store=self.runtime.store)
         self.addCleanup(lib.relay.close)
         self.assertEqual(lib.records(), self.current()['connectors'])
         self.assertTrue(lib.servers('pi'))
-        self.assertNotEqual(lib.environment(), self.runtime.connectors.environment())
+        self.assertNotEqual(lib.environment('pi'), self.runtime.connectors.environment('pi'))
         self.assertEqual(self.manage('disable').status_code, 200)
-        self.assertFalse(lib.environment())
+        self.assertFalse(lib.environment('pi'))
         self.assertFalse(lib.servers('claude'))
         self.assertEqual(self.manage('enable').status_code, 200)
         ref = lib._load()['demo']['credential']
         lib.credentials.save(ref, dict(resource=url, access_token='expired', expires_at=1))
         self.assertFalse(lib.servers('codex'))
         self.assertEqual(lib.records()[0]['status'], 'auth-required')
-        self.assertFalse(lib.environment())
+        self.assertFalse(lib.environment('pi'))
         lib.credentials.save(ref, dict(resource=url + '-different', access_token='test-key'))
         self.assertFalse(lib.servers('pi'))
         self.assertEqual(lib.records()[0]['status'], 'auth-required')
@@ -378,3 +389,181 @@ class ConnectorTests(unittest.TestCase):
         self.assertNotIn(b'example', page.data)
         self.assertNotIn(b'test-key', page.data)
         self.assertEqual(anonymous.get('/api/connectors').status_code, 401)
+
+    def invoke(self, name, provider='codex', **args):
+        library = self.runtime.connectors
+        config = library.servers(provider)['gusnb_demo']
+        token = next(iter(library.environment(provider).values()))
+        body = dict(jsonrpc='2.0', id=2, method='tools/call', params=dict(name=name, arguments=args))
+        req = Request(config['url'], json.dumps(body).encode(),
+                      headers={'Authorization':'Bearer ' + token, 'Content-Type':'application/json'})
+        with urlopen(req, timeout=4) as response:
+            response.read()
+        return req
+
+    def test_forbidden_tool_and_discovery_preserve_working_grants(self):
+        url = self.mcp.url + '/auth'
+        self.register(url=url)
+        self.auth('token', url=url, token='test-key')
+        self.invoke('allowed')
+        with self.assertRaises(HTTPError) as denied:
+            self.invoke('denied')
+        self.assertEqual(denied.exception.code, 403)
+        self.mcp.deny_list = True
+        self.manage('check')
+        self.assertEqual(self.current()['connectors'][0]['status'], 'verified')
+        for agent in ('codex', 'pi', 'claude'):
+            self.invoke('allowed', agent)
+        self.assertEqual(len([r for r in self.mcp.requests if r[1] == 'tools/call']), 5)
+        events = list(self.runtime.connectors.history.recent(self.runtime.store.current()))
+        self.assertEqual(events[-2]['status'], 'permission denied')
+        self.assertTrue(all(not e['saved'] for e in events))
+
+    def test_session_default_and_revocation(self):
+        library = self.runtime.connectors
+        primary = self.runtime.store.current()
+        existing = self.runtime.store.create('Existing', self.root, switch=False)
+        self.register(url=self.mcp.url + '/mcp')
+        req = self.invoke('hello')
+        other = self.runtime.store.create('Second', self.root)
+        self.assertTrue(self.current()['connectors'][0]['enabled'])
+        for session in (existing, other):
+            self.assertTrue(library.records(session.id)[0]['enabled'])
+            self.assertFalse(library.records(session.id)[0]['snapshots'])
+            for agent in ('codex', 'pi', 'claude'):
+                self.assertTrue(library.servers(agent, session.id))
+                self.assertTrue(library.environment(agent, session.id))
+        self.assertEqual(list(library.history.recent(other)), [])
+        self.assertNotEqual(library.environment('pi', primary.id), library.environment('pi', other.id))
+        library.change('demo', 'disable', primary.id)
+        with self.assertRaises(HTTPError):
+            urlopen(req)
+        for agent in ('codex', 'pi', 'claude'):
+            self.assertFalse(library.servers(agent, primary.id))
+            self.assertFalse(library.environment(agent, primary.id))
+        self.assertTrue(library.servers('pi', other.id))
+        library.change('demo', 'enable', primary.id)
+        with self.assertRaises(HTTPError):
+            urlopen(req)
+        self.assertTrue(library.servers('codex', primary.id))
+        library.change('demo', 'disable', other.id)
+        self.runtime.store.delete(other.id)
+        replacement = self.runtime.store.create('Second', self.root)
+        self.assertTrue(library.servers('pi', replacement.id))
+
+    def test_saved_retrieval_to_real_notebook_and_export(self):
+        from gusnotebook.output_export import render, snapshot
+        self.register(url=self.mcp.url + '/stream')
+        self.manage('save-results')
+        self.invoke('samples', studyId='study-a', token='hidden', nested={'patientID':'private'})
+        event, = self.client.get('/api/connectors/activity').json['events']
+        self.assertTrue(event['saved'])
+        self.assertNotIn('hidden', str(event))
+        self.assertNotIn('private', str(event['arguments']))
+        self.assertEqual(event['dataset'], 'study-a')
+        link = '/api/connectors/activity/' + event['id'] + '/import'
+        response = self.client.post(link, json={}, headers=self.browser)
+        self.assertEqual(response.status_code, 200, response.json)
+        first = response.json
+        path = first['notebook']
+        doc = self.runtime.notebooks.get(path)
+        self.assertIsNone(doc.cell_json(first['id'])['execution_count'])
+        def run(cell):
+            result = self.client.post('/api/cells/' + cell['id'] + '/run', json={})
+            self.assertEqual(result.status_code, 200, result.json)
+            self.assertFalse(any(o['output_type'] == 'error' for o in result.json['outputs']), result.json)
+        run(first)
+        transform = doc.add_cell(source=f"samples = {first['variable']}['content']")
+        run(transform)
+        final = doc.add_cell(source='len(samples)')
+        run(final)
+        runs = doc.cell_history(final['id'])['events']
+        payload = snapshot(path, doc.cell_json(final['id']), runs)
+        receipt, = payload['mcp_sources']
+        self.assertEqual(receipt['sha256'], event['sha256'])
+        self.assertEqual([row['cell'] for row in receipt['cells']], [first['id'], transform['id'], final['id']])
+        html = render(payload)
+        self.assertIn('data-gusnb-sources', html)
+        self.assertIn('study-a', html)
+        self.assertNotIn('Hello from the connector', html)
+        response = self.client.get('/api/timeline?mode=session')
+        self.assertEqual(response.status_code, 200)
+        related = [e['kind'] for e in response.json['events'] if event['id'] in e.get('retrievals', [])]
+        self.assertIn('mcp', related)
+        self.assertIn('created', related)
+        self.assertEqual(related.count('run'), 3)
+        run(doc.add_cell(source='samples = []'))
+        run(final)
+        self.assertFalse(doc.cell_history(final['id'])['events'][-1].get('mcp_sources'))
+        _, saved = self.runtime.connectors.history.snapshot(self.runtime.store.current(), event['id'])
+        saved.write_text('changed')
+        self.assertEqual(self.client.post(link, json={}).status_code, 400)
+
+    def test_stdio_bridge_records_only_tool_calls(self):
+        import subprocess
+        import sys
+        script = self.root / 'fixture.py'
+        script.write_text('import sys, json\nfor line in sys.stdin:\n'
+                          '    msg = json.loads(line)\n'
+                          '    print(json.dumps({"jsonrpc":"2.0","id":msg["id"],"result":{"version":"v1"}}), flush=True)\n')
+        self.register(stdio=[sys.executable, str(script)])
+        lib = self.runtime.connectors
+        config = lib.servers('claude')['gusnb_demo']
+        child = subprocess.Popen([config['command'], *config['args']], stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, env={**os.environ, **lib.environment('claude')})
+        try:
+            for method in ('tools/list', 'tools/call'):
+                child.stdin.write(json.dumps(dict(jsonrpc='2.0', id=1, method=method,
+                                       params={'name':'samples','arguments':{'study':'study-a'}})).encode() + b'\n')
+                child.stdin.flush()
+                self.assertEqual(json.loads(child.stdout.readline())['result']['version'], 'v1')
+        finally:
+            child.stdin.close()
+            child.wait(timeout=5)
+            child.stdout.close()
+        event, = lib.history.recent(self.runtime.store.current())
+        self.assertEqual((event['version'], event['dataset'], event['agent']), ('v1','study-a','claude'))
+        self.assertFalse(event['saved'])
+
+    def test_old_registrations_and_session_choices_survive_restart(self):
+        from gusnotebook.sessions import SessionStore
+        path = self.state / 'connectors.json'
+        path.write_text(json.dumps(dict(demo=dict(name='demo', url=self.mcp.url, enabled=True, status='verified'))))
+        self.assertTrue(self.current()['connectors'][0]['enabled'])
+        self.assertTrue(self.runtime.connectors.servers('codex'))
+        self.manage('save-results')
+        opted_out = self.runtime.store.create('Disabled here', self.root, switch=False)
+        self.runtime.connectors.change('demo', 'disable', opted_out.id)
+        store = SessionStore(self.state / 'sessions.json')
+        restored = connectors.Connectors(path, store=store)
+        self.addCleanup(restored.relay.close)
+        self.assertTrue(restored.records()[0]['enabled'])
+        self.assertTrue(restored.records()[0]['snapshots'])
+        self.assertTrue(restored.servers('pi'))
+        store.switch(opted_out.id)
+        self.assertFalse(restored.servers('pi'))
+        self.assertFalse(restored.records()[0]['enabled'])
+        store.create('Other', self.root)
+        self.assertTrue(restored.servers('pi'))
+        self.assertFalse(restored.records()[0]['snapshots'])
+
+    def test_legacy_global_disable_is_respected_until_enabled_for_a_session(self):
+        path = self.state / 'connectors.json'
+        path.write_text(json.dumps(dict(demo=dict(name='demo', url=self.mcp.url, enabled=False, status='verified'))))
+        self.assertFalse(self.current()['connectors'][0]['enabled'])
+        self.manage('enable')
+        self.assertTrue(self.current()['connectors'][0]['enabled'])
+        other = self.runtime.store.create('Other', self.root)
+        self.assertFalse(self.runtime.connectors.servers('pi', other.id))
+
+    def test_revoked_token_still_requires_authentication(self):
+        url = self.mcp.url + '/auth'
+        self.register(url=url)
+        self.auth('token', url=url, token='test-key')
+        library = self.runtime.connectors
+        ref = library._load()['demo']['credential']
+        library.credentials.save(ref, dict(resource=url, access_token='revoked'))
+        with self.assertRaises(HTTPError):
+            self.invoke('hello')
+        self.assertEqual(self.current()['connectors'][0]['status'], 'auth-required')
+        self.assertFalse(library.servers('codex'))

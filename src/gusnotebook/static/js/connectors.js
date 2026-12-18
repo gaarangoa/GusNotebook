@@ -8,7 +8,7 @@ window.Connectors = (() => {
   const agents = () => terms.filter(t => t.alive && agentIcons.has(t.kind));
   const title = t => agentNames[t.kind] + ' · ' + windowLabel(t);
   const address = item => item.url || JSON.stringify(item.stdio);
-  const statuses = {verified:'Verified', registered:'Registered', failed:'Check failed', 'auth-required':'Sign-in needed', 'missing-token':'Token needed'};
+  const statuses = {verified:'Verified', forbidden:'Permission denied', registered:'Registered', failed:'Check failed', 'auth-required':'Sign-in needed', 'missing-token':'Token needed'};
 
   function error(message = '') {
     el('error').textContent = message;
@@ -68,7 +68,7 @@ window.Connectors = (() => {
   const needsAuth = item => ['missing-token', 'auth-required'].includes(item.status);
 
   function hint(item) {
-    if (item.status === 'failed') return item.error;
+    if (item.error) return item.error;
     return item.stdio ? 'The command runs when an agent loads this connector.' : '';
   }
 
@@ -220,9 +220,29 @@ window.Connectors = (() => {
           ${item.auth ? '<button class="files-btn" data-action="disconnect">Sign out</button>' :
             item.url && !needsAuth(item) ? '<button class="files-btn" data-action="auth">Sign in</button>' : ''}
           ${item.url && !needsAuth(item) ? '<button class="files-btn" data-action="check" title="Check connection" aria-label="Check connection">' + icon('refresh') + '</button>' : ''}
-          <button class="files-btn" data-action="${item.enabled ? 'disable' : 'enable'}">${item.enabled ? 'Disable' : 'Enable'}</button>
+          <button class="files-btn" data-action="history" title="Connector history" aria-label="Connector history">${icon('history')}</button>
           <button class="files-btn" data-action="remove" title="Remove connector" aria-label="Remove connector">${icon('trash')}</button>
-        </div></div>`;
+        </div>
+        <label class="connector-toggle"><input type="checkbox" data-access>Use in this session</label>
+        <label class="connector-toggle"><input type="checkbox" data-results>Save results</label></div>`;
+      const access = row.querySelector('[data-access]'), results = row.querySelector('[data-results]');
+      access.checked = item.enabled;
+      access.dataset.action = item.enabled ? 'disable' : 'enable';
+      results.checked = item.snapshots;
+      results.parentElement.hidden = !item.enabled;
+      for (const input of [access, results]) input.onchange = async () => {
+        const session = currentSession;
+        input.disabled = true;
+        if (input === results && input.checked && !await askConfirm('Save MCP results?',
+          'Future tool responses up to 8 MiB will be stored locally without encryption. Only save data you are allowed to retain.', 'Save results')) {
+          input.checked = false; input.disabled = false; return;
+        }
+        if (session !== currentSession) return;
+        const action = input === access ? input.dataset.action : input.checked ? 'save-results' : 'metadata-only';
+        try { await post(item.name + '/manage', {action}); }
+        catch (err) { error(errText(err)); }
+        await refresh();
+      };
       row.querySelector('strong').textContent = item.name;
       row.querySelector('small').textContent = status + ' · ' + (item.auth === 'oauth' ? 'OAuth' : item.auth === 'token' ? 'Token' : item.url ? 'HTTP' : 'Local command');
       row.querySelector('code').textContent = address(item);
@@ -232,15 +252,16 @@ window.Connectors = (() => {
         const button = event.target.closest('button');
         if (!button) return;
         const action = button.dataset.action;
+        if (action === 'history') { Timeline.open(item.name); return; }
         if (action === 'auth') {
           row.querySelector('.connector-auth').hidden = false;
           button.hidden = true;
           return;
         }
         if (action === 'disconnect' && !await askConfirm('Sign out of ' + item.name + '?',
-          'GusNotebook will forget the saved credentials for this connector.', 'Sign out')) return;
+          'GusNotebook will forget the saved credentials for all sessions.', 'Sign out')) return;
         if (action === 'remove' && !await askConfirm('Remove ' + item.name + '?',
-          'Future chats on this computer will no longer load it. Open agents keep their current connections.', 'Remove')) return;
+          'This removes it from every session on this computer.', 'Remove')) return;
         button.disabled = true;
         error();
         try {
@@ -278,7 +299,7 @@ window.Connectors = (() => {
     card.querySelector('p').textContent = !item ? 'Waiting for a proposal from ' + agentNames[t.kind] + '.' :
       (item.stdio ? 'This command will run with your user permissions. ' : 'GusNotebook will check this endpoint. ') +
       (item.token_env ? 'Finish sign-in in Connectors. ' : '') +
-      'Enable for future Codex, Claude and Pi chats on this computer.';
+      'Available in all sessions by default.';
     card.onclick = async event => {
       const button = event.target.closest('button');
       if (!button || button.disabled) return;

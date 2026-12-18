@@ -76,7 +76,7 @@ def list_models(url, key):
     return sorted({r["id"] for r in rows if isinstance(r, dict) and valid_model(r.get("id"))})
 
 
-def command(settings, resume, *, mcp=False):
+def command(settings, resume, *, servers=None, scope=None):
     validate(settings)
     model = settings["pi_model"]
     if not model:
@@ -94,7 +94,14 @@ def command(settings, resume, *, mcp=False):
             "branchSummary": {"reserveTokens": 1536},
         }), mode=0o600)
     args = ["pi", "--agent-dir", str(root), "--offline", "--no-approve", "--no-extensions"]
-    if mcp:
+    if servers:
+        # Pi reads its agent directory at startup. Never swap another workspace's
+        # MCP configuration underneath an agent that is still launching.
+        private = root / "workspaces" / scope
+        atomic_write(private / "settings.json", settings_path.read_text(encoding="utf-8"), mode=0o600)
+        atomic_write(private / "mcp.json", json.dumps({"mcpServers": servers}, indent=2), mode=0o600)
+        args[2] = str(private)
+        args.extend(["--session-dir", str(root / "sessions")])
         # --no-extensions also suppresses Pi's built-ins. Load just these two
         # so MCP tools are discoverable without adding their schemas up front.
         args.extend(["--extension", "builtin:mcp", "--extension", "builtin:tool-search"])
@@ -103,7 +110,7 @@ def command(settings, resume, *, mcp=False):
     args.extend(["--extension", str(Path(__file__).with_name("pi_extension.js")),
                  "--no-skills", "--no-prompt-templates", "--no-context-files",
                  "--no-themes", "--thinking", "off", "--tools",
-                 "read,bash,edit,write" + (",tool_search" if mcp else ""),
+                 "read,bash,edit,write" + (",tool_search" if servers else ""),
                  "--provider", "gus-local", "--model", model, "--models", f"gus-local/{model}"])
     if resume:
         args += ["--session", resume]

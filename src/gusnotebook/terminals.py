@@ -259,7 +259,7 @@ def restriction_note(restrictions):
     return "\n".join(lines)
 
 
-def command_for(kind, instructions=None, restrictions=None, resume=None):
+def command_for(kind, instructions=None, restrictions=None, resume=None, workspace=None):
     """argv for a session kind: shell, Claude, Codex, or Pi.
 
     All agents get the workspace's standing instructions and current-target
@@ -275,11 +275,18 @@ def command_for(kind, instructions=None, restrictions=None, resume=None):
     from flask import current_app, has_app_context
     state = current_app.extensions.get("gusnotebook") if has_app_context() else None
     provider = kind or "claude"
-    servers = state.connectors.servers(provider) if state else {}
+    servers = state.connectors.servers(provider, workspace) if state else {}
     mcp = connectors.launch_args(provider, servers)
+    if state and state.data_catalog.configured():
+        hint = "Data locations and default save folder: 'gusnb data sources'."
+        instructions = "\n".join(filter(None, (instructions, hint)))
+    if servers and any(item["snapshots"] for item in state.connectors.records(workspace)):
+        hint = "For traceable MCP data use `gusnb connector history`, then `gusnb connector import ID` for a saved result."
+        instructions = "\n".join(filter(None, (instructions, hint)))
     if kind == "pi":
         from . import llm
-        args = pi_agent.command(llm.load_settings(), resume, mcp=bool(servers))
+        args = pi_agent.command(llm.load_settings(), resume, servers=servers,
+                                scope=state.connectors.session(workspace).connector_scope if servers else None)
         if servers:
             # Pi can expose tool_search without listing the connected names in
             # its first model request. Keep the lookup hint short even on LAN models.
@@ -642,7 +649,10 @@ class Session:
         if has_app_context() and "gusnotebook" in current_app.extensions:
             child_env = current_app.extensions["gusnotebook"].git.auth.environment(child_env)
             if self.kind in AGENT_KINDS:
-                child_env.update(current_app.extensions["gusnotebook"].connectors.environment())
+                for key in list(child_env):
+                    if key.startswith(("GUSNB_LINK_", "GUSNB_MCP_")):
+                        child_env.pop(key)
+                child_env.update(current_app.extensions["gusnotebook"].connectors.environment(self.kind, self.workspace))
         child_env.setdefault("COLORTERM", "truecolor")
         if not child_env.get("NO_COLOR"):
             child_env.setdefault("CLICOLOR", "1")

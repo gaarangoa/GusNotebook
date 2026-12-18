@@ -36,8 +36,32 @@ def snapshot(notebook, cell, events, output_index=0):
         "notebook_name": Path(notebook).name, "cell_id": cell["id"],
         "execution_count": cell.get("execution_count"), "timestamp": datetime.now(timezone.utc).isoformat(),
         "code": cell["source"], "history": events, "output_mime": mime,
+        "mcp_sources": run.get("mcp_sources", []),
         "output_source": source, "output_index": output_index, "attachments": [],
     }
+
+
+def source_details(payload):
+    sources = payload.get("mcp_sources")
+    if not sources:
+        return ""
+    lines = []
+    for item in sources:
+        if not isinstance(item, dict):
+            continue
+        cells = [str(c.get("cell")) for c in item.get("cells", []) if isinstance(c, dict)]
+        lines.extend([f'{item.get("connector")} · {item.get("tool")}', str(item.get("endpoint", "")),
+                      f'Retrieved {item.get("retrieved", "")}'])
+        for key in ("dataset", "version"):
+            if item.get(key):
+                lines.append(key.title() + "  " + str(item[key]))
+        lines.extend(["Query  " + json.dumps(item.get("arguments"), ensure_ascii=False),
+                      "Cells  " + " → ".join(cells), "SHA-256  " + str(item.get("sha256", "")), ""])
+    content = html.escape("\n".join(lines))
+    return ('<details data-gusnb-sources contenteditable="false" style="font:13px/1.5 system-ui">'
+            '<summary style="cursor:pointer">Data sources · MCP</summary>'
+            '<p>Saved retrievals and cell references inferred from executed Python.</p>'
+            '<pre style="white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6">' + content + '</pre></details>')
 
 
 def render(payload):
@@ -70,7 +94,7 @@ def render(payload):
             f'<iframe class="gusnb-viz-frame" title="Notebook visualization" sandbox="allow-scripts" '
             f'referrerpolicy="no-referrer" data-output-frame="{frame_id}" data-gusnb-scale="1" '
             f'data-gusnb-base-height="460" height="460" style="display:block;width:100%;height:460px;border:0" '
-            f'srcdoc="{escape(document)}"></iframe></div>'
+            f'srcdoc="{escape(document)}"></iframe></div>' + source_details(payload) +
             '<pre data-gusnb-viz-panel contenteditable="false" hidden>' +
             escape(payload["notebook"]) + '</pre>'
             '<script type="application/json" data-gusnb-viz-source>' + encoded + '</script></figure>' +

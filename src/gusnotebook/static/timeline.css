@@ -85,6 +85,17 @@
 .tl-link svg:last-child { margin-left: auto; color: var(--muted); }
 .timeline .tl-full { color: var(--accent); font-weight: 600; padding: 8px 0; }
 .timeline .tl-full:hover { text-decoration: underline; }
+.tl-retrieval {
+  display: grid; grid-template-columns: auto minmax(0,1fr); gap: 12px 16px;
+  padding: 16px; border-radius: 10px; background: var(--surface); margin: 0 0 14px;
+}
+.tl-retrieval dt { color: var(--muted); font-weight: 550; }
+.tl-retrieval dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.55 var(--mono); }
+.timeline button[data-import-result] {
+  display: inline-flex; align-items: center; gap: 7px; background: var(--accent); color: white;
+  border-radius: 7px; padding: 8px 12px; font-weight: 550;
+}
+.timeline button[data-import-result]:hover { filter: brightness(1.12); }
 .timeline details { color: var(--muted); }
 .timeline details summary { cursor: pointer; color: var(--secondary); font-weight: 550; }
 .tl-footer { padding: 11px 20px; color: var(--muted); font-size: 12px; }
@@ -116,3 +127,8 @@
   .modal.timeline { overflow-y: auto; }
   .tl-panes { flex: none; height: 540px; }
 }
+.timeline button[data-save-result] {
+  display: inline-flex; align-items: center; gap: 7px; padding: 8px 12px; border-radius: 7px;
+  color: var(--accent); font-weight: 550; margin-left: 4px;
+}
+.timeline button[data-save-result]:hover { background: var(--accent-soft); }

@@ -9,7 +9,7 @@ window.Timeline = (() => {
   const time = e => e.at ? new Date(e.at * 1000).toLocaleTimeString(undefined, {hour12: false}) : '—';
   const cellLabel = e => e.cell ? 'Cell ' + (e.number || e.cell) : '';
   const join = parts => parts.filter(Boolean).join(' · ');
-  const glyphs = new Map([['You','account'], ['Kernel','play'], ['Git','git'], ['Pi','pi'],
+  const glyphs = new Map([['You','account'], ['Kernel','play'], ['Git','git'], ['MCP','plug'], ['Pi','pi'],
     ['Codex','code'], ['Project','folder'], ['Unknown','eye'], ['Observed','eye']]);
   const actor = e => '<span class="tl-actor">' + icon(glyphs.get(e.actor) || 'agent') + html(e.actor) + '</span>';
   const sessionName = sid => data.sessions.find(s => s.id === sid)?.name;
@@ -22,11 +22,11 @@ window.Timeline = (() => {
   let mode, order, scope, data, selected, opener, serial = 0;
   let visible = [];
 
-  function open() {
+  function open(connector = '') {
     opener = document.activeElement;
-    mode = 'folder';
+    mode = connector ? 'session' : 'folder';
     order = 'time';
-    scope = {folder: fileState.path || '', session: currentSession, document: active || ''};
+    scope = {connector, folder: fileState.path || '', session: currentSession, document: active || ''};
     selected = null;
     el('cell').replaceChildren();
     el('back').classList.add('on');
@@ -92,6 +92,10 @@ window.Timeline = (() => {
       const result = await api('/api/timeline?' + query);
       if (ticket !== serial) return;
       data = result;
+      if (scope.connector) {
+        selected = data.events.findLast(e => e.connector === scope.connector);
+        scope.connector = '';
+      }
       updateScopes();
       el('status').textContent = data.warnings.join(' ') ||
         'Showing available records. Colored dots mark steps in the selected request.';
@@ -247,6 +251,7 @@ window.Timeline = (() => {
     }
     const sameDocument = visible.filter(x => e.document && x.document === e.document && x.cell === e.cell);
     for (const other of visible) {
+      if (e.retrievals?.some(id => other.retrievals?.includes(id))) link(other, 'Same MCP retrieval');
       if (e.snapshot && e.snapshot === other.snapshot && e.cell === other.cell && e.document === other.document)
         link(other, 'Output receipt');
       if (e.run && e.run === other.run &&
@@ -266,6 +271,15 @@ window.Timeline = (() => {
       '</strong></span>' + icon('chevron') + '</button>').join('');
   }
 
+  function retrievalDetails(e) {
+    let source;
+    try { source = JSON.parse(e.body); } catch { return '<p class="tl-body">' + html(e.body) + '</p>'; }
+    const row = (label, value) => value ? '<dt>' + label + '</dt><dd>' + html(value) + '</dd>' : '';
+    return '<dl class="tl-retrieval">' +
+      row('Dataset', source.dataset) + row('Version', source.version) + row('Endpoint', source.endpoint) +
+      row('Arguments', JSON.stringify(source.arguments, null, 2)) + row('SHA-256', source.sha256) + '</dl>';
+  }
+
   function details() {
     const e = selected, panel = el('detail');
     const links = related(e);
@@ -283,19 +297,45 @@ window.Timeline = (() => {
       '<button data-version="before">Before</button><button data-version="after">After</button>' +
       (e.diff ? '<button data-version="diff">Diff</button>' : '') + '</div>' : '';
     const evidence = [e.origins.join(' + '), e.conversation, e.snapshot && 'Snapshot ' + e.snapshot, e.run && 'Run ' + e.run,
+      e.kind === 'mcp' ? 'Recorded by the connector in this session. Arguments may be redacted or shortened.' :
+      e.retrievals?.length ? 'Linked by a saved MCP receipt. Downstream references are inferred from Python variable use.' :
       e.kind === 'comparison' ? 'The recording shows changes between observations. It does not establish authorship.' :
       e.group ? 'Grouped using a recorded request or a turn in the agent conversation.' :
       'No verified request link. This activity is shown separately.'].filter(Boolean);
     panel.innerHTML = '<div class="tl-row">' + actor(e) + '<small>' + html(join([date(e), time(e)])) + '</small></div>' +
       '<h2>' + html(e.title) + '</h2><p class="tl-trail" title="' + html(e.document || e.folder) + '">' +
       html(join([sessionName(e.session), shortPath(e.document || e.folder), cellLabel(e)])) + '</p>' +
-      (e.body && e.body !== e.title ? '<p class="tl-body">' + html(e.body) + '</p>' : '') +
+      (e.kind === 'mcp' ? retrievalDetails(e) :
+        e.body && e.body !== e.title ? '<p class="tl-body">' + html(e.body) + '</p>' : '') +
+      (e.kind === 'mcp' && e.saved ? '<button data-import-result>' + icon('notebook') + 'Send to notebook</button>' +
+        '<button data-save-result>' + icon('database') + 'Save to catalog</button>' :
+        e.kind === 'mcp' && e.status === 'completed' ? '<p class="tl-trail">Metadata only. Enable Save results in Connectors before retrieving again.</p>' : '') +
       (missingReply ? '<p class="tl-trail">No saved reply is linked to this request in this view.</p>' : '') +
       (versions ? '<div class="tl-row"><h3>' + (e.kind === 'run' ? 'Executed source' : 'Revision') +
         '</h3>' + controls + '</div><select id="timeline-slide" aria-label="Slide by position" hidden></select>' +
         '<div id="timeline-preview"></div>' : '') +
       (e.shortened ? '<p>Shortened for display.</p>' : '') + actions +
       '<details><summary>How this was linked</summary>' + evidence.map(t => '<p>' + html(t) + '</p>').join('') + '</details>';
+    const save = panel.querySelector('[data-save-result]');
+    if (save) save.onclick = () => DataCatalog.open(e);
+    const send = panel.querySelector('[data-import-result]');
+    if (send) send.onclick = async () => {
+      const notebook = activeTab(), path = active, session = currentSession;
+      if (!notebook || !isNotebookTab()) { flash('Open a notebook first.'); return; }
+      send.disabled = true;
+      try {
+        await flushNotebook(notebook);
+        if (path !== active || session !== currentSession || e.session !== currentSession) throw new Error('Session changed.');
+        const cell = await api('/api/connectors/activity/' + encodeURIComponent(e.retrievals[0]) + '/import' + nbq(),
+          {method:'POST', body:JSON.stringify({})});
+        if (path !== active || session !== currentSession) return;
+        close();
+        requestCellFocus(cell.id, 'center');
+        await load();
+        flash('Run the new cell to load ' + cell.variable);
+      } catch (err) { flash(errText(err)); }
+      finally { send.disabled = false; }
+    };
     if (versions) {
       showVersion(e, e.diff && !/\.html?$/i.test(e.document) ? 'diff' : 'after');
       el('slide').onchange = () => showVersion(e, panel.querySelector('[data-version="before"][aria-pressed=true]') ? 'before' : 'after');
