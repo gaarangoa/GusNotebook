@@ -198,6 +198,18 @@ def main():
                 browser.close()
                 print("PASS: local disconnect preserves remote kernel variables, terminals and files for reconnect", flush=True)
                 print("PASS: terminal close leaves the notebook and kernel state intact without reader exceptions", flush=True)
+            stop(replacement)
+            state = root / "local-state"
+            state.mkdir()
+            (state / "connectors.json").write_text(json.dumps(dict(research=dict(
+                name="research", url="https://example.test/mcp", status="verified", enabled=True))))
+            (state / "tunnels.json").write_text(json.dumps([dict(tunnel="remote-research", share_connectors=True)]))
+            sharing, sharing_log = start(["--connect", "remote-research", "--no-browser"],
+                                         local, "local-state", "sharing.log")
+            wait_log(sharing, sharing_log, "Sharing 1 HTTP connector")
+            assert not (state / "sessions.json").exists()
+            stop(sharing)
+            print("PASS: CLI shares the saved HTTP library without loading or creating local sessions", flush=True)
             stop(host)
             assert host.returncode == 0
             assert json.loads((relay / "tunnel.json").read_text())["hostConnections"] == 0

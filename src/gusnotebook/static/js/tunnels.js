@@ -3,6 +3,8 @@ let tunnelState = null, tunnelPanelActive = false, tunnelPollTimer = null;
 let tunnelLoaded = false, tunnelPolling = false, tunnelRenderKey = '';
 let tunnelDetailsId = null;
 const tunnelGitRetryPending = new Set();
+const connectorSharingPending = new Set();
+const shareConnectors = document.getElementById('tunnel-share-connectors');
 
 function syncTunnelPanel() {
   const visible = !!document.getElementById('tunnels') && layoutPrefs.sidebarSection === 'tunnels' && filesVisible();
@@ -64,6 +66,10 @@ function renderTunnels() {
       const button = document.createElement('button'); button.className = 'tunnel-open';
       button.title = row.error || row.tunnel;
       button.innerHTML = `<span class="tunnel-dot ${escapeAttr(row.state)}"></span><span class="tunnel-label">${escapeHtml(row.name)}<small>${escapeHtml(row.state === 'unknown' ? 'Not checked' : row.state[0].toUpperCase()+row.state.slice(1))}</small></span>`;
+      if (row.share_connectors && row.state === 'connected') {
+        button.querySelector('small').textContent += row.connector_error ? ' · Sharing failed'
+          : row.connector_sharing ? ' · ' + row.connector_count + ' shared' : ' · Sharing…';
+      }
       button.addEventListener('click', () => openTunnelWindow(row));
       container.append(button);
       const more = document.createElement('button'); more.className = 'tunnel-more files-btn';
@@ -117,6 +123,7 @@ function tunnelMenu(event, row) {
 }
 function openTunnelEditor(row = null) {
   tunnelDetailsId = row?.id || null;
+  shareConnectors.checked = !!row?.share_connectors;
   document.getElementById('tunnel-title').textContent = row ? 'Tunnel details' : 'Add tunnel';
   for (const [id, value] of [['tunnel-name', row?.name || ''], ['tunnel-id', row?.tunnel || '']]) {
     const input = document.getElementById(id); input.value = value; input.readOnly = !!row;
@@ -128,6 +135,17 @@ function openTunnelEditor(row = null) {
   document.getElementById(row ? 'tunnel-id' : 'tunnel-name').focus();
 }
 function renderTunnelDetails(row) {
+  const changing = connectorSharingPending.has(tunnelDetailsId);
+  shareConnectors.disabled = changing || !!(tunnelDetailsId && !row);
+  if (row && !changing) shareConnectors.checked = row.share_connectors;
+  const sharing = document.getElementById('tunnel-sharing-status');
+  sharing.classList.toggle('connected', !!row?.connector_sharing);
+  sharing.textContent = changing ? 'Updating…' : !row?.share_connectors ? ''
+    : row.state !== 'connected' ? 'Sharing starts when you connect.'
+    : row.connector_error || (row.connector_sharing
+      ? (row.connector_count ? 'Sharing ' + row.connector_count + (row.connector_count === 1 ? ' connector' : ' connectors') : 'No verified HTTP connectors to share.')
+      : 'Connecting…');
+  document.getElementById('tunnel-sharing-retry').hidden = changing || row?.state !== 'connected' || !row?.connector_error;
   const pending = tunnelGitRetryPending.has(row?.id) || row?.git_retrying;
   const text = row
     ? [row.state, row.url, pending ? 'Retrying Git credential sharing…'
@@ -141,6 +159,28 @@ function renderTunnelDetails(row) {
   retry.hidden = !row || row.state !== 'connected' || (!row.git_error && !pending);
   retry.disabled = !!pending;
   retry.textContent = pending ? 'Retrying…' : 'Retry Git sharing';
+}
+async function updateConnectorSharing() {
+  const id = tunnelDetailsId;
+  if (!id || connectorSharingPending.has(id)) return;
+  const enabled = shareConnectors.checked;
+  connectorSharingPending.add(id);
+  document.getElementById('tunnel-form-error').textContent = '';
+  renderTunnelDetails(tunnelState.saved.find(row => row.id === id));
+  try {
+    tunnelState = await api('/api/tunnels/' + encodeURIComponent(id) + '/connectors',
+      {method:'POST', body:JSON.stringify({enabled})});
+    renderTunnels();
+  } catch (err) {
+    if (id === tunnelDetailsId) document.getElementById('tunnel-form-error').textContent = errText(err);
+  } finally {
+    connectorSharingPending.delete(id);
+    if (id === tunnelDetailsId) renderTunnelDetails(tunnelState.saved.find(row => row.id === id));
+  }
+}
+if (shareConnectors) {
+  shareConnectors.onchange = updateConnectorSharing;
+  document.getElementById('tunnel-sharing-retry').onclick = updateConnectorSharing;
 }
 async function retryTunnelGitSharing() {
   if (!tunnelDetailsId || tunnelGitRetryPending.has(tunnelDetailsId)) return;
@@ -167,6 +207,7 @@ async function saveTunnelEntry() {
   try {
     await api('/api/tunnels', {method:'POST', body:JSON.stringify({
       name:document.getElementById('tunnel-name').value.trim(), tunnel:document.getElementById('tunnel-id').value.trim(),
+      share_connectors:shareConnectors.checked,
     })});
     closeTunnelEditor(); await pollTunnels();
   } catch (error) { document.getElementById('tunnel-form-error').textContent = errText(error); }

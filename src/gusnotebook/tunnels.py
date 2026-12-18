@@ -327,24 +327,41 @@ class TunnelProcess:
 
 
 def add_arguments(parser):
+    import argparse
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--tunnel", metavar="NAME", help="host this remote workspace in a private Dev Tunnel")
     modes.add_argument("--connect", metavar="NAME", help="connect to a remote GusNotebook without starting a local server")
+    parser.add_argument("--share-connectors", action=argparse.BooleanOptionalAction, default=None,
+                        help="override saved HTTP connector sharing for this --connect invocation")
     modes.add_argument("--list-tunnels", action="store_true", help="list your GusNotebook tunnels")
     parser.add_argument("--tunnel-login", choices=["github", "microsoft"],
                         help="account provider (existing login, or GitHub on first use)")
     parser.add_argument("--device-code", action="store_true", help="sign in using a code on another computer")
 
 
-def connect_client(cli, name, no_browser=False):
+def connect_client(cli, name, no_browser=False, share_connectors=None):
     from .git_auth import GitAuth
     from .git_bridge import CredentialForward
-    tunnel = cli.connect(name)
+    detail = cli.show(name)
+    canonical = tunnel_name(detail["tunnelId"])
+    if share_connectors is None:
+        from .tunnel_manager import TunnelManager
+        registry = TunnelManager(paths.state_dir(create=False) / "tunnels.json")
+        share_connectors = any(row["share_connectors"] and row["tunnel"] in (name, canonical)
+                               for row in registry.saved.values())
+    tunnel = cli.connect(canonical, detail=detail)
     auth = GitAuth(Path.cwd())
-    forward = None
+    forward = bridge = None
     try:
         tunnel.wait_ready()
         forward = CredentialForward(tunnel.local_port, auth)
+        if share_connectors:
+            from .connector_bridge import ConnectorForward
+            from .connectors import Connectors
+            bridge = ConnectorForward(tunnel.local_port, Connectors(paths.state("connectors.json")))
+            bridge.ready.wait(12)
+            print(f"Sharing {bridge.count} HTTP connector{'s' if bridge.count != 1 else ''} with the remote app." if bridge.connected
+                  else bridge.error or "Waiting for connector sharing.", flush=True)
         url = f"http://gusnotebook.localhost:{tunnel.local_port}/"
         print(f"Remote GusNotebook — {url}\nFiles, kernels and terminals run on the remote computer.\n"
               "Keep this command running. Ctrl-C disconnects this computer only.", flush=True)
@@ -355,6 +372,8 @@ def connect_client(cli, name, no_browser=False):
     except KeyboardInterrupt:
         pass
     finally:
+        if bridge:
+            bridge.close()
         if forward:
             forward.close()
         auth.close()

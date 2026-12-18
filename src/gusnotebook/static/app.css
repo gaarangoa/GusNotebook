@@ -2102,6 +2102,13 @@ button:disabled { opacity: .55; cursor: default; }
 .tunnel-more .icon { width: 14px; height: 14px; }
 .tunnel-help { color: var(--muted); padding: 10px; line-height: 1.6; overflow-wrap: anywhere; }
 #tunnel-details { padding: 0; white-space: pre-line; }
+.tunnel-sharing { padding: 12px 0; border-block: 1px solid var(--border); }
+.tunnel-sharing label { display: flex; align-items: center; gap: 7px; font-weight: 550; cursor: pointer; }
+.tunnel-sharing input { width: auto; margin: 0; accent-color: var(--accent); }
+.tunnel-sharing p, #tunnel-sharing-status { color: var(--muted); font-size: var(--small-size); line-height: 1.5; margin: 5px 0 0; }
+#tunnel-sharing-status:empty { display: none; }
+#tunnel-sharing-status.connected { color: var(--green); }
+#tunnel-sharing-retry { margin-top: 6px; }
 #tunnel-form-error { padding: 8px 0 0; }
 .remote-badge { color: var(--accent); font-size: var(--ui-size); max-width: min(180px, 22vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
 @media (max-width: 440px) {
@@ -2509,7 +2516,7 @@ button:disabled { opacity: .55; cursor: default; }
 }
 
 /* MCP connectors share the rail, compact list and chat typography. */
-#connector-new {
+.strip-new.strip-add {
   display: inline-flex; gap: 3px; align-items: center; color: var(--accent);
   background: var(--accent-soft); padding-inline: 7px;
 }
@@ -2535,13 +2542,13 @@ button:disabled { opacity: .55; cursor: default; }
 .connector-empty .icon { display: block; width: 23px; height: 23px; margin: 0 auto 9px; color: var(--muted); }
 .connector-empty p { color: var(--muted); margin: 4px 0; }
 #connector-form:not([hidden]) ~ #connector-list .connector-empty { display: none; }
-.connector-item { border-bottom: 1px solid var(--border); }
-.connector-item summary { display: flex; align-items: center; gap: 9px; padding: 9px 12px; cursor: pointer; list-style: none; }
+.connector-item, .dc-source { border-bottom: 1px solid var(--border); }
+.connector-item summary, .dc-open { display: flex; align-items: center; gap: 9px; padding: 9px 12px; cursor: pointer; list-style: none; }
 .connector-item summary::-webkit-details-marker { display: none; }
-.connector-item summary:hover { background: var(--hover); }
-.connector-item summary span { display: grid; min-width: 0; flex: 1; }
-.connector-item summary strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
-.connector-item summary .icon { color: var(--muted); }
+.connector-item summary:hover, .dc-row:hover { background: var(--hover); }
+:is(.connector-item summary, .dc-open) span { display: grid; min-width: 0; flex: 1; }
+:is(.connector-item summary, .dc-open) strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
+:is(.connector-item summary, .dc-open) .icon { color: var(--muted); }
 .connector-item[open] summary .icon:last-child { transform: rotate(180deg); }
 .connector-detail { padding: 0 12px 10px; }
 .connector-item.connected summary .icon:first-child { color: var(--green); }

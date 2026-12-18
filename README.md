@@ -121,7 +121,7 @@ doesn't establish who made it. Use **Change history** to undo recorded changes.
 
 ## Data catalog
 
-Open the database icon in the left sidebar and choose **Add source**. Pick
+Select **Data catalog** in the left sidebar and choose **+ Add**. Pick
 an existing folder on the computer running GusNotebook. A mounted bucket,
 network share or external disk works like any other folder. When using a
 tunnel, add the folder on the remote computer. Each computer keeps its own
@@ -134,8 +134,11 @@ its files in place. These preferences apply to catalog operations. They
 do not change OS permissions, redirect arbitrary Python or shell writes,
 or grant a managed project access through its `data/access.yaml` policy.
 
-Browse folders as they are, or search all sources by name. Search examines
-up to 20,000 local entries per request. The browser skips hidden entries and
+Use the chevron beside a source or folder to expand it in the sidebar.
+Click its name to open that location in the catalog. Click a file name to
+open its details, including the schema and retrieval history when available.
+The search icon in the sidebar header opens a search across all sources.
+Search examines up to 20,000 local entries per request. The browser skips hidden entries and
 symbolic links. Select a file to copy its path or **Insert into notebook**.
 The new cell stays unexecuted until you run it. CSV headers and Parquet
 schemas are read on demand. Parquet row counts come from the file metadata.
@@ -266,7 +269,7 @@ different local destination before the transfer.
    disabled globally stay off until you enable them in a session.
 
 The library and saved sign-ins are shared on this computer. A tunnel uses
-the remote computer's library. Disabling a connector blocks subsequent
+the remote computer's library by default. Disabling a connector blocks subsequent
 managed requests from that session. After enabling it again, start a fresh
 agent to reconnect. These controls govern GusNotebook's connector configuration
 and relay. They do not isolate files, processes, notebooks or separately
@@ -294,6 +297,34 @@ The setup agent uses `gusnb connector propose` with the current chat's setup
 ID. The CLI can also show registered names with `gusnb connector list`.
 GusNotebook passes approved servers to Codex and Claude at launch and uses
 a separate Pi configuration for each session. Server IDs start with `gusnb_`.
+
+### Share MCPs with a remote computer
+
+1. Update both installations. On your local computer, open **Tunnels → … →
+   Details** and turn on **Share connectors** for a trusted tunnel. This
+   setting is off by default and is remembered for that tunnel.
+2. On the remote computer, select a session, open **Connectors**, expand an
+   **Inherited** connector and turn on **Use in this session**. Each remote
+   session starts with inherited connectors off and remembers its own choices.
+3. Start or resume a Codex, Claude or Pi chat. To end sharing, turn off the
+   tunnel switch or disconnect. Reconnect and start or resume a chat to use
+   those connectors again.
+
+Sharing makes all verified, available HTTP connectors on the local computer
+available for selection, including new ones. Local commands stay local.
+The remote computer's own registrations take precedence over matching names
+or endpoints. Local sessions, their settings, chats and history stay separate.
+The remote session controls **Save results** and keeps its own retrieval history.
+
+Anyone with access to the remote app can enable shared connectors and call
+tools with the local account's permissions. Requests and results pass through
+the sharing computer, which handles sign-in and token refresh. GusNotebook
+does not copy saved credentials to the remote computer. Only one computer
+can provide shared connectors to a remote app at a time.
+
+`gusnotebook --connect NAME` honors the saved tunnel preference.
+Use `--share-connectors` or `--no-share-connectors` with `--connect` to
+override it for a single connection.
 
 ### From a connector to a figure
 

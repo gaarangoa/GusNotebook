@@ -211,8 +211,10 @@ def main():
             assert Path(destination).parent == data_folder.resolve() / 'incoming'
             assert Path(destination).read_bytes() == (data_folder / 'raw/research.json').read_bytes()
             page.click('#sidebar-data')
-            page.locator('#catalog-tree').get_by_text('raw').click()
-            page.locator('#catalog-files').get_by_text('research.json').click()
+            panel = page.locator('#catalog-panel-list')
+            panel.get_by_label('Expand data', exact=True).click()
+            panel.get_by_label('Expand raw').click()
+            panel.get_by_text('research.json').click()
             expect(page.locator('#catalog-info')).to_contain_text('demo-study')
             page.click('#catalog-insert')
             page.wait_for_function("cells.some(c => c.source.includes('/raw/research.json') && c.source.includes('sha256'))")

@@ -70,7 +70,7 @@ def main():
                     expect(page.locator("#tunnels")).to_be_visible()
 
                 def row(name):
-                    return page.locator(".tunnel-row").filter(has=page.get_by_role("button", name=re.compile("^" + re.escape(name) + r"\s*(?:Available|Connected|Connecting|Offline|Error|Not checked)$")))
+                    return page.locator(".tunnel-row").filter(has=page.get_by_role("button", name=re.compile("^" + re.escape(name) + r"\s*(?:Available|Connected|Connecting|Offline|Error|Not checked)(?: · .*)?$")))
 
                 def menu(name, action):
                     row(name).get_by_role("button", name="Actions for " + name, exact=True).click()
@@ -84,6 +84,10 @@ def main():
                     return popup
 
                 open_local(url)
+                (root / "local-state" / "connectors.json").write_text(json.dumps({
+                    "research":dict(name="research", url="https://research.example.test/mcp", enabled=True, status="verified"),
+                    "command":dict(name="command", stdio=["example-command"], enabled=True, status="registered"),
+                }))
                 page.locator("#accounts-button").click()
                 expect(page.locator("#tunnel-account")).to_have_text("Tunnels · Not signed in")
                 page.get_by_role("button", name="Sign in with GitHub").click()
@@ -143,6 +147,27 @@ def main():
                 expect(page.locator("#tunnel-id")).to_have_value("remote-research")
                 expect(page.locator("#tunnel-details")).to_contain_text("Last connected:")
                 expect(page.locator("#tunnel-details")).to_contain_text("GitHub credential sharing connected")
+                share = page.locator("#tunnel-share-connectors")
+                expect(share).not_to_be_checked()
+                remote_page.click("#sidebar-connectors")
+                expect(remote_page.locator("#connector-list")).to_contain_text("No connectors yet")
+                share.check()
+                expect(page.locator("#tunnel-sharing-status")).to_have_text("Sharing 1 connector", timeout=10000)
+                page.screenshot(path="/tmp/GusNotebook-share-connectors.png")
+                inherited = remote_page.locator(".connector-item")
+                expect(inherited).to_have_count(1)
+                expect(inherited).to_contain_text("Inherited · Off in this session")
+                inherited.locator("summary").click()
+                expect(inherited.locator("[data-action=remove], [data-action=auth]")).to_have_count(0)
+                inherited.get_by_label("Use in this session").check()
+                expect(inherited).to_contain_text("Inherited · Enabled here")
+                remote_page.screenshot(path="/tmp/GusNotebook-inherited-connectors.png")
+                share.uncheck()
+                expect(inherited).to_have_count(0)
+                share.check()
+                expect(inherited).to_contain_text("Inherited · Enabled here", timeout=10000)
+                remote_page.click("#sidebar-files")
+                print("PASS: isolated remote opt-in, live HTTP sharing, disable and reconnect", flush=True)
                 expect(page.get_by_role("button", name="Retry Git sharing", exact=True)).not_to_be_visible()
                 (relay / "fail-git-sharing").touch()
                 expect(page.locator("#tunnel-details")).to_contain_text("Git sharing relay unavailable", timeout=15000)
@@ -190,6 +215,8 @@ def main():
                 canceled.close()
                 remote_page = launch("Research workstation")
                 remote_page.wait_for_function("terms.length === 1 && terms[0].ws.readyState === 1")
+                remote_page.click("#sidebar-connectors")
+                expect(remote_page.locator(".connector-item")).to_contain_text("Inherited · Enabled here", timeout=10000)
                 assert remote_page.evaluate("terms[0].id") == term_id
                 print("PASS: rename, details, both themes, narrow layout, cancel and reconnect", flush=True)
 

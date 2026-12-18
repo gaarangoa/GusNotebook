@@ -2480,6 +2480,14 @@ def api_close_terminal(sid):
     return jsonify({"status": "ok", "closed": remove_terminal(sid)})
 
 
+@sock.route("/api/connectors/bridge", bp=routes)
+def connector_bridge(ws):
+    from .connector_bridge import HEADER
+    if (current_app.config.get("PREVIEW_SINGLE_PORT") and not request.headers.get("Origin")
+            and request.headers.get(HEADER) == "1"):
+        runtime().connectors.incoming.serve(ws)
+
+
 @sock.route("/ws/<sid>", bp=routes)
 def websocket(ws, sid):
     """Attach this socket to an existing session.
@@ -2862,6 +2870,8 @@ def main(argv=None):
                         help="additional hostname used to reach this server")
     tunnels.add_arguments(parser)
     args = parser.parse_args(argv)
+    if args.share_connectors is not None and not args.connect:
+        parser.error("--share-connectors and --no-share-connectors require --connect")
     # Only the launcher configures logging; embedding create_app must not
     # change the caller's logging policy. Keep errors visible in both modes.
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
@@ -2889,7 +2899,7 @@ def main(argv=None):
                 tunnel_cli.list()
                 return
             if args.connect:
-                tunnels.connect_client(tunnel_cli, args.connect, args.no_browser)
+                tunnels.connect_client(tunnel_cli, args.connect, args.no_browser, args.share_connectors)
                 return
         except tunnels.TunnelError as exc:
             parser.exit(1, str(exc) + "\n")

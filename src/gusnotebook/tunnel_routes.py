@@ -40,7 +40,22 @@ def body():
 @tunnel_routes.route("/api/tunnels", methods=["GET", "POST"])
 def registry():
     if request.method == "POST":
-        return jsonify(manager().add(body()))
+        data = body()
+        if data.get("share_connectors") and not _browser():
+            return jsonify(error="Manage sharing in the local Tunnels sidebar."), 403
+        return jsonify(manager().add(data))
+    return jsonify(manager().snapshot())
+
+
+def _browser():
+    return request.headers.get("X-Client-Id") and not request.headers.get("X-Terminal-Id")
+
+
+@tunnel_routes.post("/api/tunnels/<identifier>/connectors")
+def connector_sharing(identifier):
+    if not _browser():
+        return jsonify(error="Manage sharing in the local Tunnels sidebar."), 403
+    manager().set_connector_sharing(identifier, body().get("enabled"))
     return jsonify(manager().snapshot())
 
 

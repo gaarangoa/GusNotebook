@@ -102,7 +102,8 @@ def setup():
 def manage(name):
     if not browser():
         return jsonify(error="Manage connectors in the sidebar."), 403
-    state().connectors.change(name, body().get("action"), workspace().id)
+    data = body()
+    state().connectors.change(name, data.get("action"), workspace().id, share_id=data.get("share_id"))
     state().bus.publish("connectors_changed")
     return jsonify(status="ok")
 

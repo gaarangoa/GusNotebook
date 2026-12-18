@@ -13,6 +13,113 @@ window.DataCatalog = (() => {
   const bucket = () => el('kind').value !== 'local';
   let transfer, cursor;
   let sources = [], selected, folder = '', files = [], editing, event, serial = 0, timer;
+  const panel = el('panel-list');
+  let panelVisible = false, panelVersion = 0, panelSources, addingFromPanel = false;
+
+  function sourceLabel(row) {
+    const kind = cloud(row) ? (row.endpoint ? 'S3-compatible' : 'Amazon S3') : row.mount ? 'Mounted drive' : 'Local folder';
+    return kind + ' · ' + (row.default ? 'Default' : row.writable ? 'Writable' : 'Read-only');
+  }
+
+  // Names open the catalog. Only expanding a folder requests a page of its children.
+  function panelEntry(root, item = null) {
+    const name = item ? item.name : root.name, path = item ? item.path : '';
+    const directory = !item || item.folder;
+    const entry = document.createElement('div');
+    entry.className = item ? 'dc-entry' : 'dc-source';
+    const row = document.createElement('div');
+    row.className = 'dc-row';
+    const button = document.createElement('button');
+    button.className = 'dc-open';
+    button.setAttribute('aria-haspopup', 'dialog');
+    button.title = path ? root.path.replace(/\/$/, '') + '/' + path : root.path;
+    const glyph = item ? directory ? 'folder' : 'text' : cloud(root) ? 'cloud' : 'database';
+    button.innerHTML = icon(glyph) + '<span><strong>' + html(name) + '</strong>' +
+      (item ? '' : '<small>' + sourceLabel(root) + '</small>') + '</span>';
+    button.onclick = () => open(null, {id:root.id, item});
+    row.append(button);
+    entry.append(row);
+    if (!directory) {
+      const size = document.createElement('small');
+      size.textContent = fmtSize(item.size);
+      button.append(size);
+      return entry;
+    }
+    const toggle = document.createElement('button');
+    toggle.className = 'strip-new dc-expand';
+    toggle.innerHTML = icon('chevronDown');
+    const nested = document.createElement('div');
+    nested.className = 'dc-children';
+    nested.hidden = true;
+    const setExpanded = expanded => {
+      nested.hidden = !expanded;
+      toggle.setAttribute('aria-expanded', String(expanded));
+      toggle.title = (expanded ? 'Collapse ' : 'Expand ') + name;
+      toggle.setAttribute('aria-label', toggle.title);
+    };
+    setExpanded(false);
+    toggle.onclick = () => {
+      setExpanded(nested.hidden);
+      nested.replaceChildren();
+      if (!nested.hidden) listChildren(nested, root, path);
+    };
+    row.append(toggle);
+    entry.append(nested);
+    return entry;
+  }
+
+  async function listChildren(container, root, path, offset = 0, cursor = '') {
+    const status = document.createElement('div');
+    status.className = 'dc-list-status';
+    status.setAttribute('role', 'status');
+    status.textContent = 'Loading…';
+    container.append(status);
+    try {
+      const page = await get('list', {source:root.id, path, offset, cursor, limit:50});
+      if (!status.isConnected) return;
+      for (const item of page.items) status.before(panelEntry(root, item));
+      if (page.more) {
+        const more = document.createElement('button');
+        more.className = 'strip-new';
+        more.textContent = 'Show more';
+        more.onclick = () => {
+          status.remove();
+          listChildren(container, root, path, offset + page.items.length, page.cursor);
+        };
+        status.replaceChildren(more);
+      } else if (page.skipped) status.textContent = 'Some entries are unavailable.';
+      else if (!page.items.length && !offset) status.textContent = 'Empty folder';
+      else status.remove();
+    } catch (err) { status.textContent = errText(err); }
+  }
+
+  function drawPanel(rows) {
+    if (!panel || !panelVisible) return;
+    ++panelVersion;
+    const signature = JSON.stringify(rows);
+    if (panelSources === signature) return;
+    panelSources = signature;
+    if (rows.length) panel.replaceChildren(...rows.map(row => panelEntry(row)));
+    else panel.innerHTML = '<div class="connector-empty">' + icon('database') +
+      '<strong>No data sources yet</strong><p>Add a local folder, mounted drive or S3 bucket.</p></div>';
+  }
+
+  async function sync() {
+    if (!panel || !booted) return;
+    const visible = layoutPrefs.sidebarSection === 'data' && filesVisible();
+    if (visible === panelVisible) return;
+    panelVisible = visible;
+    if (!visible) return;
+    const ticket = ++panelVersion;
+    panelSources = null;
+    panel.innerHTML = '<div class="dc-list-status" role="status">Loading…</div>';
+    try {
+      const result = await get('sources');
+      if (ticket === panelVersion) drawPanel(result.sources);
+    } catch (err) {
+      if (ticket === panelVersion) panel.firstChild.textContent = errText(err);
+    }
+  }
 
   function error(message = '') {
     el('error').hidden = !message;
@@ -37,9 +144,10 @@ window.DataCatalog = (() => {
     syncModals();
   }
 
-  async function open(retrieval = null) {
+  async function open(retrieval = null, target = {}) {
     transfer = null;
     event = retrieval;
+    addingFromPanel = !!target.add;
     if (event && event.session !== currentSession) {
       flash('Switch to the original session to save this result.');
       return;
@@ -59,21 +167,28 @@ window.DataCatalog = (() => {
     el('back').classList.add('on');
     if (event) el('filename').value = 'incoming/' + event.connector + '-' + event.retrievals[0] + '.json';
     syncModals();
-    await refresh();
+    await refresh(target.id, target);
   }
 
-  async function refresh(id) {
+  async function refresh(id, target = {}) {
     const ticket = ++serial;
     error();
     try {
       const result = await get('sources');
       if (ticket !== serial) return;
       sources = result.sources;
+      drawPanel(sources);
       children.clear();
       el('find').hidden = !sources.some(cloud);
       if (event || transfer) return exportForm(id);
+      if (target.add) return edit(null);
       view('browser', 'Data catalog');
       const row = source(id) || source(selected) || preferred() || sources[0];
+      if (target.id && !source(target.id)) {
+        drawTree();
+        el('status').textContent = 'This source is no longer in the catalog.';
+        return;
+      }
       if (!row) {
         el('tree').replaceChildren();
         el('location').textContent = '';
@@ -85,8 +200,15 @@ window.DataCatalog = (() => {
         return;
       }
       el('toolbar').hidden = false;
-      if (row.id === selected && !id) list();
+      if (target.item && !target.item.folder) {
+        selected = row.id;
+        folder = target.item.path.split('/').slice(0, -1).join('/');
+        drawTree();
+        details(target.item);
+      } else if (target.item) select(row.id, target.item.path);
+      else if (row.id === selected && !id) list();
       else select(row.id, '');
+      if (target.search) el('search').focus();
     } catch (err) { if (ticket === serial) error(errText(err)); }
   }
 
@@ -170,7 +292,10 @@ window.DataCatalog = (() => {
     el('apply').disabled = el('remove').disabled = true;
     try {
       const row = await post('sources', {...settings(), action:remove ? 'remove' : editing ? 'edit' : 'add', id:editing?.id});
-      if (ticket === serial) await refresh(remove ? null : row.id);
+      if (ticket === serial) {
+        addingFromPanel = false;
+        await refresh(remove ? null : row.id);
+      }
     } catch (err) { if (ticket === serial) error(errText(err)); }
     finally { el('apply').disabled = el('remove').disabled = false; }
   }
@@ -281,6 +406,9 @@ window.DataCatalog = (() => {
     const location = el('location');
     location.textContent = el('search').value.trim() ? 'All sources' : [source(selected).name, folder].filter(Boolean).join(' / ');
     location.title = el('search').value.trim() ? '' : [source(selected).path, folder].filter(Boolean).join('/');
+    const context = el('context');
+    context.hidden = !location.title;
+    context.textContent = context.title = location.title ? sourceLabel(source(selected)) + ' · ' + location.title : '';
   }
 
   async function list(more = false) {
@@ -337,10 +465,16 @@ window.DataCatalog = (() => {
     const ticket = ++serial;
     error();
     const pane = el('details');
+    pane.scrollTop = 0;
     el('toolbar').hidden = el('content').hidden = true;
     pane.hidden = false;
     pane.innerHTML = '<button class="tb" id="catalog-return">← Files</button><div id="catalog-info">Loading…</div>';
-    el('return').onclick = () => { ++serial; error(); showList(); opener.focus(); };
+    el('return').onclick = () => {
+      ++serial;
+      error();
+      if (opener) { showList(); opener.focus(); }
+      else { list(); el('search').focus(); }
+    };
     el('return').focus();
     try {
       const file = await get('info', {source:item.source, path:item.path});
@@ -385,6 +519,7 @@ window.DataCatalog = (() => {
       const cell = await post('insert' + nbq(), {source:item.source, path:item.path});
       if (ticket !== serial || path !== active || session !== currentSession) return;
       close();
+      if (panelDrawer === 'files' && panelVisible) closePanelDrawer();
       requestCellFocus(cell.id, 'center');
       await load();
       flash('Run the new cell to load ' + cell.variable);
@@ -394,17 +529,18 @@ window.DataCatalog = (() => {
 
   function escape() {
     if (!el('source').hidden) {
+      if (addingFromPanel) return close();
       if (event || transfer) exportForm();
       else {
         view('browser', 'Data catalog');
-        if (selected && !el('details').hidden) showList();
-        if (selected && el('status').textContent === 'Loading…') list();
+        if (selected && !el('details').hidden) el('return').click();
+        else if (selected && el('status').textContent === 'Loading…') list();
         el('add').focus();
       }
     } else if (transfer) {
       transfer = null;
       view('browser', 'Data catalog');
-      showList();
+      el('return').click();
     } else if (!el('browser').hidden && !el('details').hidden) el('return').click();
     else close();
   }
@@ -432,5 +568,10 @@ window.DataCatalog = (() => {
   el('find').onclick = () => { clearTimeout(timer); list(); };
   el('search').onkeydown = e => { if (e.key === 'Enter') el('find').click(); };
   el('more').onclick = () => list(true);
-  return {open, close, escape};
+  if (panel) {
+    el('panel-add').onclick = () => open(null, {add:true});
+    el('panel-browse').onclick = () => open(null, {search:true});
+    if (booted) sync(); else window.addEventListener('workspace-ready', sync, {once:true});
+  }
+  return {open, close, escape, sync};
 })();

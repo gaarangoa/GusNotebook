@@ -16,6 +16,7 @@ from urllib.request import Request, parse_http_list, parse_keqv_list
 from . import connector_auth as auth
 from .connector_auth import ConnectorError, open_request
 from .connector_relay import Relay
+from .connector_bridge import Incoming
 from .connector_history import History
 from .persistence import atomic_write
 
@@ -197,6 +198,7 @@ class Connectors:
         self._links = {}
         self.credentials = auth.Credentials(path.parent / "connector-credentials")
         self.relay = Relay(self)
+        self.incoming = Incoming(self)
         self.history = History(path.parent / "connector-history")
         self.refresh_lock = threading.Lock()
         self.publish = publish
@@ -248,28 +250,49 @@ class Connectors:
         grant = item.get("workspaces", {}).get(scope)
         return item["enabled"] if grant is None else grant.get("enabled", True)
 
+    def shareable(self):
+        """Export this computer's HTTP library only, independent of any session."""
+        with self.lock:
+            return [item for item in self._load().values()
+                    if item.get("url") and item["enabled"] and item["status"] == "verified"
+                    and (not item.get("credential") or self.credentials.available(item))
+                    and (not item.get("token_env") or os.environ.get(item["token_env"]))]
+
+    def _visible(self, session):
+        rows = self._load()
+        ids = {server_id(item) for item in rows.values()}
+        endpoints = {item.get("url") for item in rows.values()}
+        for name, item in self.incoming.items.items():
+            if server_id(item) in ids or item["url"] in endpoints:
+                continue
+            pref = session.inherited_connectors.get(item["share_id"])
+            grants = {session.connector_scope: pref} if pref else {}
+            rows[name] = dict(item, workspaces=grants)
+        return rows
+
     def _granted(self, workspace):
-        scope = self.session(workspace).connector_scope
-        for item in self._load().values():
+        session = self.session(workspace)
+        scope = session.connector_scope
+        for item in self._visible(session).values():
             if not self._enabled(item, scope) or item["status"] not in ("verified", "registered"):
                 continue
             if item.get("credential") and not self.credentials.available(item):
                 continue
             if item.get("token_env") and not os.environ.get(item["token_env"]):
                 continue
-            link = (scope, item["name"])
+            link = (scope, item["name"], item.get("share_id"))
             if link not in self._links:
                 self._links[link] = secrets.token_hex(16)
             yield item, self._links[link]
 
     def resolve(self, key):
         with self.lock:
-            for (scope, name), link in self._links.items():
+            for (scope, name, share_id), link in self._links.items():
                 if link != key:
                     continue
-                item = self._load().get(name)
                 session = next((s for s in self.store.all() if s.connector_scope == scope), None)
-                if (session and item and self._enabled(item, scope)
+                item = self._visible(session).get(name) if session else None
+                if (item and item.get("share_id") == share_id and self._enabled(item, scope)
                         and item["status"] in ("verified", "registered")):
                     return item, session, item.get("workspaces", {}).get(scope, {})
                 break
@@ -295,9 +318,10 @@ class Connectors:
             return servers
 
     def records(self, workspace=None):
-        scope = self.session(workspace).connector_scope
+        session = self.session(workspace)
+        scope = session.connector_scope
         with self.lock:
-            rows = list(self._load().values())
+            rows = list(self._visible(session).values())
             for item in rows:
                 item["enabled"] = self._enabled(item, scope)
                 grant = item.pop("workspaces", {}).get(scope, {})
@@ -469,8 +493,25 @@ class Connectors:
                         self.credentials.save(ref, data)
             return item["url"], data["access_token"]
 
-    def change(self, name, action, workspace=None):
+    def change(self, name, action, workspace=None, share_id=None):
         with self.lock:
+            if share_id is not None:
+                session = self.session(workspace)
+                current = self._visible(session).get(name)
+                if not current or not current.get("inherited") or current["share_id"] != share_id:
+                    raise ConnectorError("This inherited connector is no longer available.")
+                if action == "disable":
+                    grant = None
+                elif action == "enable":
+                    grant = dict(session.inherited_connectors.get(share_id, {}), enabled=True)
+                elif action in ("save-results", "metadata-only") and share_id in session.inherited_connectors:
+                    grant = dict(enabled=True, snapshots=action == "save-results")
+                else:
+                    raise ConnectorError("Manage the original connector on the sharing computer.")
+                self.store.set_inherited_connector(session, share_id, grant)
+                if not grant:
+                    self._links.pop((session.connector_scope, name, share_id), None)
+                return
             rows = self._load()
             item = rows.get(name)
             if not item:
@@ -496,7 +537,7 @@ class Connectors:
                 self._save(rows)
                 self.flows.pop(name, None)
                 if action == "disable":
-                    self._links.pop((scope, name), None)
+                    self._links.pop((scope, name, None), None)
                 if action in ("remove", "disconnect"):
                     self._links = {pair: key for pair, key in self._links.items() if pair[1] != name}
                     self.credentials.forget(item)

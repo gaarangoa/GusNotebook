@@ -59,6 +59,8 @@ class Session:
         # Private per-document inputs survive closing a tab and stay out of
         # session summaries, notebook metadata and exported reports.
         self.document_data = {}
+        # Only the remote user's explicit connector choices, keyed by provider identity.
+        self.inherited_connectors = {}
         # Standing instructions for agents in this session only, added to the
         # app-wide ones from Settings. A session is a project, and a project's
         # guardrails don't belong to every other project on the machine.
@@ -87,6 +89,7 @@ class Session:
                    d.get("restrictions") or {}, d.get("enabled_skills"))
         scope = d.get("connector_scope")
         session.document_data = d.get("document_data", {})
+        session.inherited_connectors = d.get("inherited_connectors", {})
         if isinstance(scope, str) and len(scope) == 32 and all(c in "0123456789abcdef" for c in scope):
             session.connector_scope = scope
         return session
@@ -127,7 +130,8 @@ class SessionStore:
     def _save(self):
         """Write atomically — a half-written file would lose every session."""
         payload = {"current": self._current, "skill_ids": self._skill_ids,
-                   "sessions": [dict(s.to_json(), connector_scope=s.connector_scope, document_data=s.document_data)
+                   "sessions": [dict(s.to_json(), connector_scope=s.connector_scope, document_data=s.document_data,
+                                     inherited_connectors=s.inherited_connectors)
                                 for s in self._sessions.values()]}
         tmp = str(self.path) + ".tmp"
         try:
@@ -293,6 +297,20 @@ class SessionStore:
             s.root = str(root)
             self._save()
             return s
+
+    def set_inherited_connector(self, session, key, grant):
+        with self._lock:
+            if self._sessions.get(session.id) is not session:
+                raise OSError("Session no longer exists.")
+            previous = session.inherited_connectors
+            session.inherited_connectors = dict(previous)
+            if grant:
+                session.inherited_connectors[key] = grant
+            else:
+                session.inherited_connectors.pop(key, None)
+            if not self._save():
+                session.inherited_connectors = previous
+                raise OSError("Could not save connector preferences.")
 
     def set_document_data(self, sid, path, inputs):
         with self._lock:

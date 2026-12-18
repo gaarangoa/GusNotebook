@@ -66,7 +66,9 @@ class ManagerTests(unittest.TestCase):
             self.assertEqual(restored.snapshot()["saved"][0]["name"], "Workstation")
             self.assertEqual(restored.snapshot()["saved"][0]["state"], "unknown")
             self.assertIsNone(restored.account)
-            self.assertEqual(set(json.loads(self.path.read_text())[0]), {"name", "id", "tunnel", "last_connected"})
+            saved = json.loads(self.path.read_text())[0]
+            self.assertEqual(set(saved), {"name", "id", "tunnel", "last_connected", "share_connectors"})
+            self.assertFalse(saved["share_connectors"])
             self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
         finally:
             restored.close()
@@ -93,6 +95,7 @@ class ManagerTests(unittest.TestCase):
         with patch.object(self.manager, "_save", side_effect=OSError("disk full")):
             for callback in [lambda: self.manager.add({"tunnel": "another"}),
                              lambda: self.manager.rename(self.entry["id"], "New name"),
+                             lambda: self.manager.set_connector_sharing(self.entry["id"], True),
                              lambda: self.manager.remove(self.entry["id"])]:
                 with self.assertRaises(OSError):
                     callback()
@@ -359,6 +362,14 @@ class TunnelRoutesTests(unittest.TestCase):
                     self.assertEqual(client.post("/nb/api/tunnels", json=body).status_code, 400)
                 self.assertEqual(client.post("/nb/api/tunnels", json={"tunnel": "research"}).status_code, 200)
                 identifier = client.get("/nb/api/tunnels").get_json()["saved"][0]["id"]
+                sharing = f"/nb/api/tunnels/{identifier}/connectors"
+                self.assertEqual(client.post(sharing, json={"enabled": True}).status_code, 403)
+                browser = {"X-Client-Id": "browser"}
+                self.assertEqual(client.post(sharing, json={"enabled": "yes"}, headers=browser).status_code, 400)
+                self.assertEqual(client.post(sharing, json={"enabled": True}, headers=browser).status_code, 200)
+                self.assertTrue(client.get("/nb/api/tunnels").json["saved"][0]["share_connectors"])
+                self.assertEqual(client.post(sharing, json={"enabled": False},
+                                             headers={**browser, "X-Terminal-Id": "agent"}).status_code, 403)
                 self.assertEqual(client.post(f"/nb/api/tunnels/{identifier}/git/retry").status_code, 400)
                 with patch.object(app.extensions["gusnotebook"].tunnels, "retry_git_sharing") as retry:
                     self.assertEqual(client.post(f"/nb/api/tunnels/{identifier}/git/retry").status_code, 202)

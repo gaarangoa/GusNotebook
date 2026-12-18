@@ -31,7 +31,7 @@
     {% if LOCAL_TUNNEL_MANAGER %}<button class="sidebar-button" id="sidebar-tunnels" onclick="showSidebarSection('tunnels', true)" aria-label="Tunnels" title="Tunnels" aria-controls="tunnels" aria-pressed="false"><span data-icon="tunnel"></span></button>{% endif %}
     <button class="sidebar-button" id="sidebar-skills" onclick="showSidebarSection('skills', true)" aria-label="Skills" title="Skills" aria-controls="skills" aria-pressed="false"><span data-icon="skills"></span></button>
     <button class="sidebar-button" id="sidebar-connectors" onclick="showSidebarSection('connectors', true)" aria-label="Connectors" title="Connectors" aria-controls="connectors" aria-pressed="false"><span data-icon="plug"></span></button>
-    <button class="sidebar-button" id="sidebar-data" onclick="DataCatalog.open()" aria-label="Data catalog" title="Data catalog" aria-haspopup="dialog" aria-controls="catalog-back"><span data-icon="database"></span></button>
+    <button class="sidebar-button" id="sidebar-data" onclick="showSidebarSection('data', true)" aria-label="Data catalog" title="Data catalog" aria-controls="data-pane" aria-pressed="false"><span data-icon="database"></span></button>
     <button class="sidebar-button" id="sidebar-git" onclick="showSidebarSection('git', true)" aria-label="Git" title="Git" aria-controls="git-pane" aria-pressed="false"><span data-icon="git"></span></button>
     <button class="sidebar-button" id="sidebar-timeline" onclick="Timeline.open()" aria-label="History" title="History" aria-haspopup="dialog" aria-controls="timeline-back"><span data-icon="history"></span></button>
     <button class="sidebar-button" id="accounts-button" onclick="toggleAccounts(event)" aria-label="Accounts" title="Accounts" aria-haspopup="dialog" aria-controls="accounts-popover" aria-expanded="false"><span data-icon="account"></span><span class="account-dot" hidden></span></button>
@@ -105,7 +105,7 @@
 
     <section class="sidebar-pane" id="connectors" aria-labelledby="sidebar-connectors" hidden>
       <div class="strip-head"><span class="grow">Connectors</span>
-        <button id="connector-new" class="strip-new" aria-expanded="false" aria-controls="connector-form"><span data-icon="plus"></span> Add</button>
+        <button id="connector-new" class="strip-new strip-add" aria-expanded="false" aria-controls="connector-form"><span data-icon="plus"></span> Add</button>
       </div>
       <div class="connector-body">
         <form id="connector-form" hidden>
@@ -124,6 +124,14 @@
         <p id="connector-error" role="alert" hidden></p>
         <div id="connector-list"></div>
       </div>
+    </section>
+
+    <section class="sidebar-pane" id="data-pane" aria-labelledby="sidebar-data" hidden>
+      <div class="strip-head"><span class="grow">Data catalog</span>
+        <button id="catalog-panel-browse" class="strip-new" title="Browse all sources" aria-label="Browse all sources" aria-haspopup="dialog"><span data-icon="search"></span></button>
+        <button id="catalog-panel-add" class="strip-new strip-add" title="Add source" aria-label="Add source" aria-haspopup="dialog"><span data-icon="plus"></span> Add</button>
+      </div>
+      <div class="connector-body" id="catalog-panel-list"></div>
     </section>
 
     <section class="sidebar-pane" id="git-pane" aria-labelledby="sidebar-git" hidden>
@@ -404,7 +412,7 @@
       <nav class="agent-history-folders" aria-label="Data sources"><h3>Sources</h3><ul id="catalog-tree"></ul></nav>
       <section id="catalog-main" aria-label="Data files">
         <div id="catalog-toolbar">
-          <div id="catalog-location"></div>
+          <div class="dc-location"><div id="catalog-location"></div><small id="catalog-context" hidden></small></div>
           <input type="search" id="catalog-search" placeholder="Search all sources…" aria-label="Search all sources" enterkeyhint="search">
           <button class="strip-new" id="catalog-find" title="Search all sources" aria-label="Search all sources" hidden><span data-icon="search"></span></button>
         </div>
@@ -539,6 +547,12 @@
     <div class="mbody">
     <div class="field"><label for="tunnel-name">Display name</label><input type="text" id="tunnel-name" maxlength="100" placeholder="Research workstation"></div>
     <div class="field"><label for="tunnel-id">Tunnel ID</label><input type="text" id="tunnel-id" required maxlength="100" placeholder="my-research.usw2" spellcheck="false"></div>
+    <div class="tunnel-sharing">
+      <label><input type="checkbox" id="tunnel-share-connectors" aria-describedby="tunnel-sharing-help"> Share connectors</label>
+      <p id="tunnel-sharing-help">This computer will handle calls to its verified HTTP connectors. Anyone with access to this remote app can enable them per session. Share only with a trusted computer.</p>
+      <div id="tunnel-sharing-status" role="status"></div>
+      <button type="button" class="files-btn" id="tunnel-sharing-retry" hidden>Retry connector sharing</button>
+    </div>
     <p class="tunnel-help" id="tunnel-details" aria-live="polite"></p>
     <p class="tunnel-error" id="tunnel-form-error" role="status"></p>
     </div>

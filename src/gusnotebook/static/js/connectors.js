@@ -210,18 +210,18 @@ window.Connectors = (() => {
       row.className = 'connector-item';
       row.dataset.name = item.name;
       row.open = open.has(item.name);
-      const connected = item.auth && item.status === 'verified';
+      const connected = item.inherited || (item.auth && item.status === 'verified');
       row.classList.toggle('connected', !!connected && item.enabled);
       const status = !item.enabled ? 'Disabled' : connected ? 'Connected' : statuses[item.status];
       row.innerHTML = `<summary>${icon('plug')}<span><strong></strong><small></small></span>${icon('chevronDown')}</summary>
         <div class="connector-detail"><code></code><p></p>
         <div class="connector-auth" hidden></div>
         <div class="connector-actions">
-          ${item.auth ? '<button class="files-btn" data-action="disconnect">Sign out</button>' :
+          ${item.inherited ? '' : item.auth ? '<button class="files-btn" data-action="disconnect">Sign out</button>' :
             item.url && !needsAuth(item) ? '<button class="files-btn" data-action="auth">Sign in</button>' : ''}
-          ${item.url && !needsAuth(item) ? '<button class="files-btn" data-action="check" title="Check connection" aria-label="Check connection">' + icon('refresh') + '</button>' : ''}
+          ${!item.inherited && item.url && !needsAuth(item) ? '<button class="files-btn" data-action="check" title="Check connection" aria-label="Check connection">' + icon('refresh') + '</button>' : ''}
           <button class="files-btn" data-action="history" title="Connector history" aria-label="Connector history">${icon('history')}</button>
-          <button class="files-btn" data-action="remove" title="Remove connector" aria-label="Remove connector">${icon('trash')}</button>
+          ${item.inherited ? '' : '<button class="files-btn" data-action="remove" title="Remove connector" aria-label="Remove connector">' + icon('trash') + '</button>'}
         </div>
         <label class="connector-toggle"><input type="checkbox" data-access>Use in this session</label>
         <label class="connector-toggle"><input type="checkbox" data-results>Save results</label></div>`;
@@ -239,14 +239,17 @@ window.Connectors = (() => {
         }
         if (session !== currentSession) return;
         const action = input === access ? input.dataset.action : input.checked ? 'save-results' : 'metadata-only';
-        try { await post(item.name + '/manage', {action}); }
+        try { await post(item.name + '/manage', {action, share_id:item.share_id}); }
         catch (err) { error(errText(err)); }
         await refresh();
       };
       row.querySelector('strong').textContent = item.name;
-      row.querySelector('small').textContent = status + ' · ' + (item.auth === 'oauth' ? 'OAuth' : item.auth === 'token' ? 'Token' : item.url ? 'HTTP' : 'Local command');
+      row.querySelector('small').textContent = item.inherited ? 'Inherited · ' + (item.enabled ? 'Enabled here' : 'Off in this session')
+        : status + ' · ' + (item.auth === 'oauth' ? 'OAuth' : item.auth === 'token' ? 'Token' : item.url ? 'HTTP' : 'Local command');
       row.querySelector('code').textContent = address(item);
-      row.querySelector('p').textContent = hint(item);
+      row.querySelector('p').textContent = item.inherited
+        ? 'Shared through the tunnel. ' + (item.enabled ? 'Start or resume a chat to use it.' : 'Enable it for this session only.')
+        : hint(item);
       if (item.url && !connected) authControls(row, item);
       row.querySelector('.connector-detail > .connector-actions').onclick = async event => {
         const button = event.target.closest('button');

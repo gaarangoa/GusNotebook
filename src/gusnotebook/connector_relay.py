@@ -90,52 +90,75 @@ class Relay:
         def record(**details):
             self.library.history.record(session, item, grant, agent, call, **details)
 
-        ref = item.get("credential")
-        headers = {k: request.headers[k] for k in ("Accept", "Content-Type", "Mcp-Session-Id",
-                   "MCP-Protocol-Version", "Last-Event-ID") if k in request.headers}
-        try:
-            token = None
-            for attempt in range(2):
-                url = item["url"]
-                if ref:
-                    url, token = self.library.access(ref, rejected=token)
-                elif item.get("token_env"):
-                    token = bearer(os.environ.get(item["token_env"]))
-                if token:
-                    headers["Authorization"] = "Bearer " + token
-                try:
-                    upstream = open_request(Request(url, data, headers, method=request.method), timeout=300)
-                    break
-                except HTTPError as exc:
-                    exc.close()
-                    if exc.code == 401 and ref and not attempt:
-                        continue
-                    record(status="permission denied" if exc.code == 403 else f"HTTP {exc.code}")
-                    if exc.code == 401 and ref:
-                        self.library.rejected(ref)
-                    # Never forward upstream challenges, redirects or error pages.
-                    return Response(status=exc.code if exc.code >= 400 else 502)
-        except ConnectorError:
-            record(status="sign-in needed")
-            return Response("Check sign-in in GusNotebook Connectors.", status=403)
-        except (OSError, ValueError, HTTPException):
-            record(status="unavailable")
-            return Response(status=502)
+        headers = {k: request.headers[k] for k in REQUEST_HEADERS if k in request.headers}
+        if item.get("inherited"):
+            response = self.library.incoming.request(item, request.method, data, headers)
+        else:
+            response = forward_http(self.library, item, request.method, data, headers)
+        if response.status_code >= 400:
+            status = response.status_code
+            record(status="sign-in needed" if getattr(response, "sign_in_needed", False) else
+                   "permission denied" if status == 403 else
+                   "unavailable" if status in (502, 503) else f"HTTP {status}")
+            return response
+        if call:
+            observer = ResponseObserver(call, response.mimetype == "text/event-stream", record)
+            chunks = response.response
 
-        observer = ResponseObserver(call, upstream.headers.get_content_type() == "text/event-stream", record)
-
-        def stream():
-            with upstream:
-                while True:
-                    chunk = upstream.read1(65536)
-                    if not chunk:
-                        observer.finish()
-                        return
+            def observe():
+                for chunk in chunks:
                     observer.feed(chunk)
                     yield chunk
+                observer.finish()
 
-        outgoing = {key: upstream.headers[key] for key in ("Content-Type", "Mcp-Session-Id", "MCP-Protocol-Version")
-                    if key in upstream.headers}
-        response = Response(stream(), status=upstream.status, headers=outgoing)
-        response.call_on_close(upstream.close)
+            response.response = observe()
         return response
+
+
+REQUEST_HEADERS = ("Accept", "Content-Type", "Mcp-Session-Id", "MCP-Protocol-Version", "Last-Event-ID")
+RESPONSE_HEADERS = ("Content-Type", "Mcp-Session-Id", "MCP-Protocol-Version")
+
+
+def forward_http(library, item, method, data, headers):
+    """Contact only a registered endpoint and authenticate on the owning host."""
+    ref = item.get("credential")
+    try:
+        token = None
+        for attempt in range(2):
+            url = item["url"]
+            if ref:
+                url, token = library.access(ref, rejected=token)
+            elif item.get("token_env"):
+                token = bearer(os.environ.get(item["token_env"]))
+            if token:
+                headers["Authorization"] = "Bearer " + token
+            try:
+                upstream = open_request(Request(url, data, headers, method=method), timeout=300)
+                break
+            except HTTPError as exc:
+                exc.close()
+                if exc.code == 401 and ref and not attempt:
+                    continue
+                if exc.code == 401 and ref:
+                    library.rejected(ref)
+                # Never forward upstream challenges, redirects or error pages.
+                return Response(status=exc.code if exc.code >= 400 else 502)
+    except ConnectorError:
+        response = Response("Check sign-in in GusNotebook Connectors.", status=403)
+        response.sign_in_needed = True
+        return response
+    except (OSError, ValueError, HTTPException):
+        return Response(status=502)
+
+    def stream():
+        with upstream:
+            while True:
+                chunk = upstream.read1(65536)
+                if not chunk:
+                    return
+                yield chunk
+
+    outgoing = {k: upstream.headers[k] for k in RESPONSE_HEADERS if k in upstream.headers}
+    response = Response(stream(), status=upstream.status, headers=outgoing)
+    response.call_on_close(upstream.close)
+    return response

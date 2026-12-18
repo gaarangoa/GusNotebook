@@ -30,10 +30,11 @@ def _stop(process):
 
 
 class TunnelManager:
-    def __init__(self, registry_path, git_auth=None):
+    def __init__(self, registry_path, git_auth=None, connectors=None):
         self.path = Path(registry_path)
         self.tools_dir = (self.path.parent / "tools").resolve()
         self.git_auth = git_auth
+        self.connectors = connectors
         self.lock = threading.RLock()
         self.closed = False
         self.saved = {}
@@ -76,6 +77,7 @@ class TunnelManager:
             raise TunnelError("Invalid saved tunnel ID")
         return {"id": str(uuid.UUID(identifier)) if identifier else str(uuid.uuid4()),
                 "name": name.strip(), "tunnel": tunnel_name(body.get("tunnel")),
+                "share_connectors": body.get("share_connectors") is True,
                 "last_connected": body.get("last_connected")}
 
     def _save(self):
@@ -85,7 +87,8 @@ class TunnelManager:
         atomic_write(self.path, json.dumps(entries, indent=2) + "\n")
 
     def add(self, body):
-        entry = self._entry({"name": body.get("name") or body.get("tunnel"), "tunnel": body.get("tunnel")})
+        entry = self._entry({"name": body.get("name") or body.get("tunnel"), "tunnel": body.get("tunnel"),
+                             "share_connectors": body.get("share_connectors")})
         with self.lock:
             for old in self.saved.values():
                 if old["tunnel"].lower() == entry["tunnel"].lower():
@@ -118,6 +121,33 @@ class TunnelManager:
                 self.saved[identifier] = old
                 raise
             return dict(entry)
+
+    def set_connector_sharing(self, identifier, enabled):
+        if type(enabled) is not bool:
+            raise TunnelError("Choose whether to share connectors.")
+        with self.lock:
+            entry = self._get(identifier)
+            previous = self.saved
+            self.saved = {k: dict(v, share_connectors=enabled) if v["tunnel"] == entry["tunnel"] else v
+                          for k, v in previous.items()}
+            try:
+                self._save()
+            except Exception:
+                self.saved = previous
+                raise
+            for key, row in self.saved.items():
+                if row["tunnel"] == entry["tunnel"]:
+                    self._sync_connectors(self.connections.get(key), enabled)
+
+    def _sync_connectors(self, connection, enabled):
+        if not connection or self.closed or connection["cancel"].is_set() or connection["state"] != "connected":
+            return
+        active = connection.get("connector_forward")
+        if active and (not enabled or active.error):
+            connection.pop("connector_forward").close()
+        if enabled and self.connectors and not connection.get("connector_forward"):
+            from .connector_bridge import ConnectorForward
+            connection["connector_forward"] = ConnectorForward(connection["port"], self.connectors)
 
     def remove(self, identifier):
         with self.lock:
@@ -207,6 +237,9 @@ class TunnelManager:
                 if connection.get("state") in {"connecting", "connected", "error"}:
                     state = connection["state"]
                 rows.append({**entry, "state": state, "url": connection.get("url"),
+                             "connector_sharing": getattr(connection.get("connector_forward"), "connected", False),
+                             "connector_count": getattr(connection.get("connector_forward"), "count", 0),
+                             "connector_error": getattr(connection.get("connector_forward"), "error", None),
                              "git_sharing": getattr(connection.get("git_forward"), "connected", False),
                              "git_error": getattr(connection.get("git_forward"), "error", None),
                              "git_retrying": connection.get("git_retrying", False),
@@ -364,13 +397,16 @@ class TunnelManager:
                 other = self.canonical.get(canonical)
                 if other and other["state"] in {"connecting", "connected"} and not other["cancel"].is_set():
                     old = self.saved[entry["id"]]
+                    previous = self.saved.copy()
                     self.saved[entry["id"]] = {**old, "tunnel": canonical, "last_connected": other.get("connected_at")}
+                    sharing = self._merge_sharing(canonical)
                     try:
                         self._save()
                     except Exception:
-                        self.saved[entry["id"]] = old
+                        self.saved = previous
                         raise
                     self.connections[entry["id"]] = other
+                    self._sync_connectors(other, sharing)
                     return
                 self.canonical[canonical] = connection
                 self.discovered[canonical.lower()] = detail
@@ -395,7 +431,9 @@ class TunnelManager:
                 for identifier, saved in self.saved.items():
                     if self.connections.get(identifier) is connection:
                         saved.update(tunnel=canonical, last_connected=connection["connected_at"])
+                sharing = self._merge_sharing(canonical)
                 self._save()
+                self._sync_connectors(connection, sharing)
             while not process.done.wait(.2):
                 if cancel.is_set() or self.closed:
                     return
@@ -409,6 +447,9 @@ class TunnelManager:
             # stays alive. Always close the current worker on transport exit.
             with self.lock:
                 forward = connection.get("git_forward", forward)
+                bridge = connection.pop("connector_forward", None)
+            if bridge:
+                bridge.close()
             if forward:
                 forward.close()
             if process:
@@ -418,6 +459,14 @@ class TunnelManager:
                     self.canonical.pop(canonical, None)
                 if cancel.is_set():
                     connection.update(state="disconnected", error=None, url=None)
+
+    def _merge_sharing(self, canonical):
+        # Short and fully qualified names can identify one transport.
+        sharing = any(row["share_connectors"] for row in self.saved.values() if row["tunnel"] == canonical)
+        for key, row in self.saved.items():
+            if row["tunnel"] == canonical:
+                self.saved[key] = dict(row, share_connectors=sharing)
+        return sharing
 
     def retry_git_sharing(self, identifier):
         with self.lock:
@@ -461,6 +510,9 @@ class TunnelManager:
             connection.update(state="disconnected", error=None, url=None)
             process = connection.get("process")
             forward = connection.get("git_forward")
+            bridge = connection.pop("connector_forward", None)
+        if bridge:
+            bridge.close()
         # A separate close interrupts wait_ready as well as an active forward.
         if forward:
             forward.close()
@@ -480,6 +532,9 @@ class TunnelManager:
         for process in children:
             _stop(process)
         for connection in connections:
+            bridge = connection.pop("connector_forward", None)
+            if bridge:
+                bridge.close()
             if connection.get("git_forward"):
                 connection["git_forward"].close()
             if connection.get("process"):

@@ -4,6 +4,7 @@ const phoneView = matchMedia('(max-width: 760px), (pointer: coarse) and (max-wid
 const layoutDefaults = {filesWidth: 240, termWidth: 360, files: true, terminal: true, focus: false, sidebarSection: 'files'};
 const sidebarSections = {files: 'sidebar-files-pane', sessions: 'sessions', skills: 'skills', git: 'git-pane'};
 if (document.getElementById('connectors')) sidebarSections.connectors = 'connectors';
+if (document.getElementById('data-pane')) sidebarSections.data = 'data-pane';
 const tunnelButton = document.getElementById('sidebar-tunnels');
 if (tunnelButton) {
   sidebarSections.tunnels = 'tunnels';
@@ -88,6 +89,7 @@ function applyLayout() {
   if (typeof syncTunnelPanel === 'function') syncTunnelPanel();
   if (typeof syncGitPanel === 'function') syncGitPanel();
   window.Connectors?.sync();
+  window.DataCatalog?.sync();
 }
 function togglePanel(name) {
   const element = document.getElementById(name === 'files' ? 'files' : 'agent-pane');

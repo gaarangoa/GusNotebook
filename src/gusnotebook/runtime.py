@@ -46,7 +46,7 @@ class Runtime:
         self.data_catalog = DataCatalog(paths.state("data-catalog.json"))
         self.tools = ToolInstaller(paths.state("tools"))
         self.git = GitManager(paths.work_dir(), tools_dir=self.tools.directory)
-        self.tunnels = TunnelManager(paths.state("tunnels.json"), git_auth=self.git.auth)
+        self.tunnels = TunnelManager(paths.state("tunnels.json"), git_auth=self.git.auth, connectors=self.connectors)
         self.accounts = Accounts(self.git.auth, self.tunnels, installer=self.tools)
         self.stop = threading.Event()
         self.watcher = None
@@ -86,6 +86,7 @@ class Runtime:
         self.accounts.close()
         self.tools.close()
         self.tunnels.close()
+        self.connectors.incoming.close()
         self.git.close()
         self.environments.close()
         self.projects.close()
