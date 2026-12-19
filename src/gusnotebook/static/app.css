@@ -2599,13 +2599,31 @@ button:disabled { opacity: .55; cursor: default; }
 #sinstr-folders { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
 #sinstr-folders label { color: var(--secondary); }
 #sinstr-folders input { margin-top: 4px; }
-#catalog-artifacts {
+.catalog-directory {
   display: flex; align-items: center; gap: 8px; padding: 11px 12px; text-align: left;
   border: 0; border-bottom: 1px solid var(--border); background: transparent;
   font: inherit; color: var(--text); cursor: pointer;
 }
-#catalog-artifacts:hover { background: var(--hover); }
-#catalog-artifacts > span:nth-child(2) { flex: 1; min-width: 0; font-size: var(--ui-size); font-weight: 550; }
-#catalog-artifacts small { display: block; margin-top: 3px; white-space: nowrap; text-overflow: ellipsis;
+.catalog-directory:hover { background: var(--hover); }
+.catalog-directory > span:nth-child(2) { flex: 1; min-width: 0; font-size: var(--ui-size); font-weight: 550; }
+.catalog-directory small { display: block; margin-top: 3px; white-space: nowrap; text-overflow: ellipsis;
   overflow: hidden; color: var(--muted); font-weight: 400; font-size: var(--small-size); }
-#catalog-artifacts .icon { color: var(--muted); width: 15px; height: 15px; }
+.catalog-directory .icon { color: var(--muted); width: 15px; height: 15px; }
+
+.env-entry { display: flex; align-items: center; border-bottom: 1px solid var(--border); padding-right: 7px; }
+.env-entry:hover { background: var(--hover); }
+.env-open {
+  flex: 1; min-width: 0; padding: 11px 5px 11px 12px; display: flex; align-items: flex-start;
+  gap: 9px; font: inherit; color: inherit; cursor: pointer; text-align: left; border: 0; background: transparent;
+}
+.env-open .icon { flex: none; margin-top: 2px; width: 16px; height: 16px; color: var(--muted); }
+.env-open.active .icon, .env-open.active strong { color: var(--accent); }
+.env-open strong, .env-open small { display: block; overflow-wrap: anywhere; }
+.env-open strong { font-weight: 550; }
+.env-open span { min-width: 0; }
+#environment-remove { color: var(--red); }
+#environment-back .mfoot { flex-wrap: wrap; }
+#environment-use { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.phone-layout .environment-tabs { padding: 5px 8px 0; gap: 0; }
+.phone-layout .environment-tabs button { flex: 1 0 auto; padding: 10px 5px; }
+.phone-layout .environment-modal :is(input:not([type="checkbox"]), textarea, select) { font-size: 16px; }

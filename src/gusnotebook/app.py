@@ -384,7 +384,7 @@ def exec_lock(key):
         return lock
 
 
-def doc_key():
+def doc_key(*, prefer_active=False):
     """The notebook a request targets.
 
     From ?notebook= or the JSON body's "notebook"; falls back to the first open
@@ -412,6 +412,11 @@ def doc_key():
         paths = notebooks.paths()
         cur = request_session()
         mine = [p for p in (cur.tabs if cur else []) if p in set(paths)]
+        if prefer_active:
+            if cur and cur.active in mine:
+                return cur.active
+            if len(mine) != 1:
+                raise ValueError("Select a notebook or specify it with gusnb -n NOTEBOOK.")
         raw = (mine or paths or [str(NOTEBOOK_PATH)])[0]
     return str(files.normalize(raw))
 
@@ -1701,7 +1706,8 @@ def api_set_prompt():
         layout_rule = session_layout.hint(session)
         if linked:
             layout_rule += "Keep linked project access and provenance requirements. Use its required paths where specified.\n"
-    return jsonify(status="ok", data_context=data_rule, layout_context=layout_rule, skill_context=skills_mod.prompt_context(
+    return jsonify(status="ok", data_context=data_rule, layout_context=layout_rule,
+                   environment_context=runtime().environments.hint(), skill_context=skills_mod.prompt_context(
         session.enabled_skills, scopes=scopes))
 
 
@@ -2188,8 +2194,24 @@ def api_environments():
     found = venvs.discover(near=session.root, current=kernels.default_python,
                           registered=manager.registered(), probe=False)
     return jsonify(environments=found, uv_available=bool(manager.uv),
-                   default_python=kernels.default_python, location=session.root,
+                   default_python=kernels.default_python, location=str(manager.location),
                    jobs=manager.jobs_for(session.id))
+
+
+@routes.route("/api/environments/catalog", methods=["GET", "POST"])
+def api_environment_catalog():
+    manager = runtime().environments
+    try:
+        if request.method == "GET":
+            return jsonify(manager.catalog())
+        if request.headers.get("X-Terminal-Id"):
+            return jsonify(error="Manage the catalog in the Environments panel."), 403
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            raise ValueError("Provide environment catalog settings.")
+        return jsonify(manager.manage(body))
+    except (OSError, ValueError) as exc:
+        return jsonify(error=str(exc)), 400
 
 
 @routes.route("/api/environments", methods=["POST"])
@@ -2216,6 +2238,10 @@ def api_environment_job(job_id):
 @routes.route("/api/environments/packages")
 def api_environment_packages():
     try:
+        if "name" in request.args:
+            entry = runtime().environments.lookup(request.args["name"])
+            info = environments.inspect_packages(entry["python"])
+            return jsonify({**info, "label": entry["label"], "description": entry["description"]})
         return jsonify(environments.inspect_packages(request.args.get("python", "")))
     except (OSError, ValueError) as exc:
         return jsonify(error=str(exc)), 400
@@ -2241,10 +2267,22 @@ def api_venvs():
 def api_set_venv():
     """Bind a notebook to an interpreter and restart its kernel on it."""
     body = request.get_json(silent=True) or {}
-    key = doc_key()
+    if not isinstance(body, dict):
+        return jsonify(error="Select a Python interpreter."), 400
+    named = "name" in body
     try:
-        info = venvs.validate(body.get("python", ""))
-    except ValueError as e:
+        key = doc_key(prefer_active=named)
+        if named:
+            entry = runtime().environments.lookup(body["name"])
+            info = venvs.validate(entry["python"])
+            info["label"] = entry["label"]
+        else:
+            info = venvs.validate(body.get("python", ""))
+            for row in runtime().environments.registered():
+                if venvs.identity(row) == venvs.identity(info):
+                    info["label"] = row["label"]
+                    break
+    except (ValueError, OSError, TypeError) as e:
         return jsonify({"error": str(e)}), 400
     if not info["ipykernel"]:
         return jsonify({
@@ -2257,6 +2295,18 @@ def api_set_venv():
         if _running_cell_ids(key) or not lock.acquire(blocking=False):
             return jsonify(error="Stop running cells before switching this notebook's environment"), 409
     try:
+        if named:
+            live = kernels.peek(key)
+            if live and live.is_alive():
+                current = venvs.describe(live.python, probe=False)
+                if current and venvs.identity(info) == venvs.identity(current):
+                    doc = get_nb(key)
+                    if doc.get_python() != info["python"]:
+                        doc.set_python(info["python"], label=info["label"], version=info["version"])
+                    return jsonify(status="unchanged", notebook=key, **info)
+                if body.get("restart") is not True:
+                    return jsonify(error="Switching environments will clear this notebook's live variables. "
+                                   "Confirm with the user before running env use NAME --restart."), 409
         get_nb(key).set_python(info["python"], label=info["label"], version=info["version"])
         k = kernels.get(key, cwd=Path(key).parent, python=info["python"])
         k.restart(python=info["python"])

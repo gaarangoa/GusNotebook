@@ -32,6 +32,7 @@
     <button class="sidebar-button" id="sidebar-skills" onclick="showSidebarSection('skills', true)" aria-label="Skills" title="Skills" aria-controls="skills" aria-pressed="false"><span data-icon="skills"></span></button>
     <button class="sidebar-button" id="sidebar-connectors" onclick="showSidebarSection('connectors', true)" aria-label="Connectors" title="Connectors" aria-controls="connectors" aria-pressed="false"><span data-icon="plug"></span></button>
     <button class="sidebar-button" id="sidebar-data" onclick="showSidebarSection('data', true)" aria-label="Data catalog" title="Data catalog" aria-controls="data-pane" aria-pressed="false"><span data-icon="database"></span></button>
+    <button class="sidebar-button" id="sidebar-environments" onclick="showSidebarSection('environments', true)" aria-label="Environments" title="Environments" aria-controls="environments-pane" aria-pressed="false"><span data-icon="environment"></span></button>
     <button class="sidebar-button" id="sidebar-git" onclick="showSidebarSection('git', true)" aria-label="Git" title="Git" aria-controls="git-pane" aria-pressed="false"><span data-icon="git"></span></button>
     <button class="sidebar-button" id="sidebar-timeline" onclick="Timeline.open()" aria-label="History" title="History" aria-haspopup="dialog" aria-controls="timeline-back"><span data-icon="history"></span></button>
     <button class="sidebar-button" id="accounts-button" onclick="toggleAccounts(event)" aria-label="Accounts" title="Accounts" aria-haspopup="dialog" aria-controls="accounts-popover" aria-expanded="false"><span data-icon="account"></span><span class="account-dot" hidden></span></button>
@@ -131,10 +132,22 @@
         <button id="catalog-panel-browse" class="strip-new" title="Browse all sources" aria-label="Browse all sources" aria-haspopup="dialog"><span data-icon="search"></span></button>
         <button id="catalog-panel-add" class="strip-new strip-add" title="Add source" aria-label="Add source" aria-haspopup="dialog"><span data-icon="plus"></span> Add</button>
       </div>
-      <button id="catalog-artifacts" type="button" aria-haspopup="dialog" onclick="openSessionInstr(currentSession,event,true)">
+      <button id="catalog-artifacts" class="catalog-directory" type="button" aria-haspopup="dialog" onclick="openSessionInstr(currentSession,event,true)">
         <span data-icon="folderOpen"></span><span>Artifacts directory<small id="catalog-artifacts-path"></small></span><span data-icon="edit"></span>
       </button>
       <div class="connector-body" id="catalog-panel-list"></div>
+    </section>
+
+    <section class="sidebar-pane" id="environments-pane" aria-labelledby="sidebar-environments" hidden>
+      <div class="strip-head">
+        <span class="grow">Environments</span>
+        <button class="strip-new" onclick="EnvironmentCatalog.refresh()" aria-label="Refresh environments" title="Refresh environments"><span data-icon="refresh"></span></button>
+        <button id="environment-add" class="strip-new strip-add" onclick="openEnvironments()" aria-haspopup="dialog" aria-label="Add environment"><span data-icon="plus"></span> Add</button>
+      </div>
+      <button id="environment-directory" class="catalog-directory" type="button" aria-haspopup="dialog" onclick="openEnvironments('storage')">
+        <span data-icon="folderOpen"></span><span>Environments folder<small id="environment-root"></small></span><span data-icon="edit"></span>
+      </button>
+      <div class="connector-body" id="environment-list"></div>
     </section>
 
     <section class="sidebar-pane" id="git-pane" aria-labelledby="sidebar-git" hidden>
@@ -568,9 +581,10 @@
   <div class="modal environment-modal" role="dialog" aria-modal="true" aria-labelledby="environment-title">
     <div class="mhead"><span class="grow" id="environment-title">Environments</span>
       <button class="tb" onclick="closeEnvironments()" aria-label="Close environments"><span data-icon="close"></span></button></div>
-    <div class="environment-tabs" role="tablist" aria-label="Environment view">
-      <button id="environment-create-tab" role="tab" aria-controls="environment-create" onclick="environmentView('create')">Create environment</button>
-      <button id="environment-packages-tab" role="tab" aria-controls="environment-packages" onclick="environmentView('packages')">Installed packages</button>
+    <div class="environment-tabs" id="environment-tabs" role="tablist" aria-label="Environment view">
+      <button id="environment-create-tab" role="tab" aria-controls="environment-create" onclick="environmentView('create')">Create</button>
+      <button id="environment-existing-tab" role="tab" aria-controls="environment-existing" onclick="environmentView('existing')">Add existing</button>
+      <button id="environment-packages-tab" role="tab" aria-controls="environment-packages" onclick="environmentView('packages')">Packages</button>
     </div>
     <div class="mbody">
       <div id="environment-error" class="environment-error" role="alert" hidden></div>
@@ -578,11 +592,13 @@
         <fieldset id="environment-fields">
           <div class="environment-row">
             <div class="field"><label for="environment-name">Environment name</label>
-              <input id="environment-name" type="text" value=".venv" placeholder="analysis" oninput="environmentDestination()" autocomplete="off" spellcheck="false"></div>
+              <input id="environment-name" type="text" maxlength="120" placeholder="analysis" oninput="environmentDestination()" autocomplete="off" spellcheck="false"></div>
             <div class="field"><label for="environment-python">Python version or interpreter</label>
               <input id="environment-python" type="text" placeholder="Default: app Python" autocomplete="off" spellcheck="false">
               <div class="fhelp">For example, 3.12 or an interpreter path. uv can download the requested Python.</div></div>
           </div>
+          <div class="field"><label for="environment-description">Description (optional)</label>
+            <input id="environment-description" type="text" maxlength="240" placeholder="What should agents use this environment for?"></div>
           <div class="field"><label for="environment-location">Location</label>
             <div class="row"><input id="environment-location" type="text" placeholder="/path/to/project" oninput="environmentDestination()" autocomplete="off" spellcheck="false">
               <button class="tb" onclick="browseEnvironmentLocation()">Browse…</button></div>
@@ -598,6 +614,25 @@
             Install local repositories in editable mode</label>
             <div class="fhelp">Source edits in those repositories are available without reinstalling.</div></div>
         </fieldset>
+      </section>
+      <section id="environment-existing" class="environment-panel" role="tabpanel" aria-labelledby="environment-existing-tab" hidden>
+        <div class="field"><label for="environment-alias">Environment name</label>
+          <input id="environment-alias" type="text" maxlength="120" autocomplete="off" placeholder="analysis"></div>
+        <div class="field"><label for="environment-note">Description (optional)</label>
+          <input id="environment-note" type="text" maxlength="240" placeholder="What should agents use this environment for?"></div>
+        <div class="field"><label for="environment-path">Environment folder or Python interpreter</label>
+          <div class="row"><input id="environment-path" type="text" spellcheck="false" autocomplete="off">
+            <button class="tb" id="environment-existing-browse" onclick="browseCatalogPath(false)">Browse…</button></div>
+          <div class="fhelp" id="environment-trust">Choose a trusted environment. GusNotebook runs its Python to check installed packages.</div>
+        </div>
+      </section>
+      <section id="environment-storage" class="environment-panel" hidden>
+        <div class="field"><label for="environment-home">Default folder for new environments</label>
+          <div class="row"><input id="environment-home" type="text" spellcheck="false" autocomplete="off">
+            <button class="tb" id="environment-home-browse" onclick="browseCatalogPath(true)">Browse…</button></div>
+          <div class="fhelp">Applies to all sessions on this computer. Existing environments stay where they are.</div>
+        </div>
+        <button class="tb" id="environment-home-reset" onclick="envElement('home').value = EnvironmentCatalog.defaultLocation">Use default folder</button>
       </section>
       <section id="environment-packages" class="environment-panel" role="tabpanel" aria-labelledby="environment-packages-tab" hidden>
         <div class="field"><label for="environment-select">Environment</label>
@@ -621,9 +656,11 @@
       </section>
     </div>
     <div class="mfoot">
+      <button class="tb" id="environment-remove" onclick="saveEnvironmentSettings(true)" hidden>Remove from catalog</button>
       <button class="tb" id="environment-cancel" onclick="cancelEnvironmentCreation()" hidden>Cancel creation</button>
       <span class="grow"></span>
       <button class="tb" onclick="closeEnvironments()">Close</button>
+      <button class="tb primary" id="environment-save" onclick="saveEnvironmentSettings()" hidden>Save</button>
       <button class="tb primary" id="environment-use" onclick="useInspectedEnvironment()" hidden>Use for this notebook</button>
       <button class="tb primary" id="environment-submit" onclick="createEnvironment()">Create environment</button>
     </div>

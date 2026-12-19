@@ -119,7 +119,7 @@ def system_pythons(probe=True):
     return out
 
 
-def _dedup_key(entry):
+def identity(entry):
     """What makes two entries the same environment.
 
     For a venv it's the prefix — never the binary, since a venv's bin/python3
@@ -139,7 +139,7 @@ def _dedup(entries):
     for e in entries:
         if e is None:
             continue
-        key = _dedup_key(e)
+        key = identity(e)
         if key in seen:
             continue
         seen.add(key)
@@ -156,12 +156,16 @@ def discover(near=None, include_homes=True, probe=True, current=None, registered
     """
     found = []
 
-    if current:
-        found.append(describe(current, origin="in use", probe=probe))
+    current_entry = describe(current, origin="in use", probe=probe) if current else None
+    if current_entry:
+        found.append(current_entry)
 
     for entry in registered:
-        found.append(describe(entry["prefix"], label=entry.get("label"),
-                              origin="created with uv", probe=probe))
+        if current_entry and identity(entry) == identity(current_entry):
+            current_entry["label"] = entry["label"]
+            continue
+        found.append(describe(entry.get("python") or entry["prefix"], label=entry.get("label"),
+                              origin="catalog", probe=probe))
 
     if near:
         start = Path(near).expanduser()

@@ -890,6 +890,8 @@ function onTextKey(e) {
 /** ".venv" out of "/proj/.venv/bin/python" — what the button shows. */
 function venvLabel(python) {
   if (!python) return 'env…';
+  const saved = window.EnvironmentCatalog?.label(python);
+  if (saved) return saved;
   const parts = String(python).split('/');
   return parts.length >= 3 ? parts[parts.length - 3] : parts.pop();
 }
@@ -897,6 +899,7 @@ function venvLabel(python) {
 function refreshVenvBtn() {
   const t = activeTab();
   const py = t && t.python;
+  window.EnvironmentCatalog?.markActive(py);
   document.getElementById('venv-name').textContent = py ? venvLabel(py) : 'env…';
   document.getElementById('venv-btn').title = py
     ? `${py}\nClick to switch this notebook's environment`

@@ -183,6 +183,41 @@ Review embedded notebook outputs before committing. The Git panel warns about
 staged notebooks of 1 MiB or larger. Use `git add -f results/reports/summary.html`
 to include a specific ignored report after reviewing it.
 
+## Python environments
+
+Open **Environments** in the left sidebar. The catalog is shared by sessions
+on the same computer. A remote server has its own catalog and interpreters.
+Select **Environments folder** to choose where new environments go. The
+default is `environments/` inside the GusNotebook state directory, normally
+`~/.config/gusnotebook/environments/`. Changing this setting leaves existing
+environments, datasets and session outputs in place.
+
+- **Add → Create** builds a named environment with uv and includes
+  `ipykernel`. You can choose a Python version, packages, editable local
+  repositories and a different folder for this one environment.
+- **Add → Add existing** registers a trusted Python environment in place.
+  GusNotebook runs its interpreter to read installed package metadata.
+  Give it a unique name and a short description of when to use it.
+- Click a name to inspect packages or use that environment for the active
+  notebook. Switching kernels clears live variables. New terminals opened
+  for that notebook inherit its interpreter. Running terminals keep theirs.
+- Use the pencil to edit the name or description. **Remove from catalog**
+  leaves the environment on disk and preserves notebook bindings.
+
+Claude, Codex and Pi get a short reminder when the catalog has entries.
+They can look up names and packages on demand and choose a matching interpreter.
+
+```sh
+gusnb env list
+gusnb env info "Time series" --filter pandas
+gusnb -n analysis.ipynb env use "Time series"
+```
+
+Selecting the same named environment keeps a live kernel running.
+Switching a live kernel by name requires `--restart` after confirming
+that its variables can be cleared. Wait for running cells to finish first.
+The existing `gusnb env` and `gusnb env /path/to/venv` commands still work.
+
 ## Data catalog
 
 Select **Data catalog** in the left sidebar and choose **+ Add**. Pick

@@ -6,6 +6,112 @@ const environmentBusy = () => environmentState.job &&
   ['creating', 'installing', 'inspecting'].includes(environmentState.job.status);
 const environmentHeaders = () => ({'X-Session-Id': environmentState.session});
 
+// Read saved metadata only. Package inspection is explicit and runs the selected Python.
+window.EnvironmentCatalog = (() => {
+  const endpoint = '/api/environments/catalog';
+  let data = {environments:[]}, sequence = 0, visible = false;
+  const list = envElement('list');
+  const label = python => data.environments.find(row => row.python === python)?.label;
+
+  function markActive(python) {
+    for (const button of list.querySelectorAll('[data-python]')) {
+      const current = button.dataset.python === python;
+      button.classList.toggle('active', current);
+      button.setAttribute('aria-current', String(current));
+    }
+  }
+
+  function render(result) {
+    data = result;
+    const path = envElement('root');
+    path.textContent = data.location.length > 27 ? '…/' + data.location.split('/').pop() : data.location;
+    path.title = data.location;
+    list.replaceChildren();
+    if (!data.environments.length) {
+      list.innerHTML = '<div class="connector-empty">' + icon('environment') +
+        '<strong>No environments yet</strong><p>Create one or add an existing Python environment.</p></div>';
+    }
+    for (const row of data.environments) {
+      const item = document.createElement('div');
+      item.className = 'env-entry';
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'env-open';
+      button.dataset.python = row.python;
+      button.title = row.python;
+      const detail = row.available ? 'Python ' + (row.version || '') + (row.ipykernel === false ? ' · No kernel' : '') : 'Unavailable';
+      button.innerHTML = icon('environment') + '<span><strong>' + escapeHtml(row.label) +
+        '</strong><small>' + escapeHtml(detail) + '</small>' +
+        (row.description ? '<small>' + escapeHtml(row.description) + '</small>' : '') + '</span>';
+      button.onclick = () => openEnvironments('packages', row.python);
+      const edit = document.createElement('button');
+      edit.className = 'strip-new';
+      edit.type = 'button';
+      edit.title = 'Edit ' + row.label;
+      edit.setAttribute('aria-label', edit.title);
+      edit.innerHTML = icon('edit');
+      edit.onclick = () => openEnvironments('existing', null, row);
+      item.append(button, edit);
+      list.append(item);
+    }
+    refreshVenvBtn();
+  }
+
+  async function refresh() {
+    const ticket = ++sequence;
+    try {
+      const result = await api(endpoint);
+      if (ticket === sequence) render(result);
+    } catch (error) {
+      if (ticket === sequence) list.textContent = errText(error);
+    }
+  }
+
+  async function save(body) {
+    const result = await api(endpoint, {method:'POST', body:JSON.stringify(body)});
+    ++sequence;
+    render(result);
+  }
+
+  function sync() {
+    const open = layoutPrefs.sidebarSection === 'environments' && filesVisible();
+    if (open && !visible) refresh();
+    visible = open;
+  }
+  window.addEventListener('workspace-ready', refresh, {once:true});
+  return {refresh, save, sync, markActive, label, get defaultLocation() { return data.default_location; }};
+})();
+
+async function browseCatalogPath(storage) {
+  const field = envElement(storage ? 'home' : 'path');
+  const path = await openDirPicker(fileState.path, storage
+    ? {mode:'directory', title:'Choose the environments folder'} : {title:'Select an existing environment'});
+  if (!path) return;
+  field.value = path;
+  if (!storage && !envElement('alias').value.trim()) envElement('alias').value = venvLabel(path);
+}
+
+async function saveEnvironmentSettings(remove = false) {
+  const {editing, generation, view} = environmentState;
+  if (remove && !await askConfirm('Remove ' + editing.label + ' from the catalog?',
+      'The environment stays on disk and notebooks keep their interpreter.', 'Remove')) return;
+  if (generation !== environmentState.generation) return;
+  const body = view === 'storage' ? {action:'location', location:envElement('home').value.trim()} :
+    {action: remove ? 'remove' : editing ? 'edit' : 'add', id:editing?.id,
+      name:envElement('alias').value.trim(), description:envElement('note').value.trim(),
+      python:envElement('path').value.trim()};
+  envElement('save').disabled = envElement('remove').disabled = true;
+  environmentError();
+  try {
+    await EnvironmentCatalog.save(body);
+    if (generation === environmentState.generation) closeEnvironments();
+  } catch (error) {
+    if (generation === environmentState.generation) environmentError(errText(error));
+  } finally {
+    if (generation === environmentState.generation) envElement('save').disabled = envElement('remove').disabled = false;
+  }
+}
+
 function environmentError(message = '') {
   envElement('error').textContent = message;
   envElement('error').hidden = !message;
@@ -26,6 +132,9 @@ function environmentControls() {
   envElement('submit').disabled = busy || !environmentState.available;
   envElement('submit').textContent = busy ? 'Creating…' : 'Create environment';
   envElement('cancel').hidden = !busy;
+  envElement('save').hidden = !['storage', 'existing'].includes(environmentState.view);
+  envElement('save').textContent = environmentState.view === 'existing' && !environmentState.editing ? 'Add environment' : 'Save';
+  envElement('remove').hidden = !environmentState.editing;
   const notebook = activeTab();
   envElement('use').hidden = environmentState.view !== 'packages' || !environmentState.info ||
     !notebook || notebook.kind !== 'notebook';
@@ -37,7 +146,9 @@ function environmentControls() {
 
 function environmentView(view) {
   environmentState.view = view;
-  for (const name of ['create', 'packages']) {
+  environmentError();
+  envElement('storage').hidden = view !== 'storage';
+  for (const name of ['create', 'existing', 'packages']) {
     envElement(name).hidden = name !== view;
     envElement(name + '-tab').setAttribute('aria-selected', String(name === view));
   }
@@ -47,12 +158,25 @@ function environmentView(view) {
   }
 }
 
-async function openEnvironments(view = 'create', python = null) {
+async function openEnvironments(view = 'create', python = null, editing = null) {
   closeVenvMenu();
   const previous = environmentBusy() ? environmentState.job : null;
   const generation = ++environmentState.generation;
   environmentState.inspection++;
   environmentState.session = currentSession;
+  environmentState.editing = editing;
+  envElement('title').textContent = editing ? 'Edit environment' : view === 'storage' ? 'Environments folder' : 'Environments';
+  envElement('tabs').hidden = !!editing || view === 'storage';
+  envElement('save').disabled = envElement('remove').disabled = false;
+  envElement('alias').value = editing?.label || '';
+  envElement('note').value = editing?.description || '';
+  envElement('path').value = editing?.python || '';
+  envElement('path').readOnly = !!editing;
+  envElement('trust').hidden = envElement('existing-browse').hidden = !!editing;
+  if (view === 'create' && !previous) {
+    for (const id of ['name','description','requirements','repositories','python']) envElement(id).value = '';
+    envElement('editable').checked = true;
+  }
   environmentState.opener = document.activeElement;
   environmentState.available = false;
   environmentState.info = null;
@@ -67,14 +191,22 @@ async function openEnvironments(view = 'create', python = null) {
   environmentError();
   envElement('back').classList.add('on');
   environmentView(view);
-  const location = fileState.path || (active && active.split('/').slice(0, -1).join('/'));
-  if (location) envElement('location').value = location;
+  if (editing) return envElement('alias').focus();
+  if (view === 'storage') {
+    envElement('save').disabled = true;
+    await EnvironmentCatalog.refresh();
+    if (generation !== environmentState.generation) return;
+    envElement('home').value = envElement('root').title;
+    envElement('save').disabled = false;
+    return envElement('home').focus();
+  }
+  envElement('location').value = '';
   environmentDestination();
   try {
     const data = await api('/api/environments', {headers: environmentHeaders()});
     if (generation !== environmentState.generation) return;
     environmentState.available = data.uv_available;
-    if (!envElement('location').value) envElement('location').value = data.location;
+    envElement('location').value = data.location;
     envElement('python').placeholder = 'Default: ' + data.default_python;
     for (const environment of data.environments) environmentOption(environment);
     const selected = python || (activeTab() || {}).python || data.default_python;
@@ -84,14 +216,14 @@ async function openEnvironments(view = 'create', python = null) {
     envElement('select').value = selected;
     const job = data.jobs.find(job => ['creating', 'installing', 'inspecting'].includes(job.status)) ||
       (previous && data.jobs.find(job => job.id === previous.id));
-    if (job) showEnvironmentJob(job);
+    if (job && view === 'create') showEnvironmentJob(job);
     if (!data.uv_available && environmentState.view === 'create') {
       environmentError('Install uv on the machine running GusNotebook to create environments. Installed packages can still be inspected.');
     }
     environmentControls();
     environmentDestination();
     if (environmentState.view === 'packages' && !environmentState.info) await inspectEnvironment(selected);
-    else if (!job) envElement('name').focus();
+    else if (!job && environmentState.view === 'create') envElement('name').focus();
   } catch (error) {
     if (generation === environmentState.generation) environmentError(errText(error));
   }
@@ -106,7 +238,8 @@ function closeEnvironments() {
 }
 
 async function browseEnvironmentLocation() {
-  const path = await openDirPicker(envElement('location').value || fileState.path,
+  const current = envElement('location').value;
+  const path = await openDirPicker(current === EnvironmentCatalog.defaultLocation ? fileState.path : current || fileState.path,
     {mode: 'directory', title: 'Choose the environment location'});
   if (path) { envElement('location').value = path; environmentDestination(); }
 }
@@ -130,6 +263,7 @@ async function createEnvironment() {
   try {
     const job = await api('/api/environments', {method: 'POST', headers: environmentHeaders(),
       body: JSON.stringify({name: envElement('name').value.trim(),
+        description: envElement('description').value.trim(),
         location: envElement('location').value.trim(), python: envElement('python').value.trim(),
         packages: envElement('requirements').value, repositories: envElement('repositories').value,
         editable: envElement('editable').checked})});
@@ -254,7 +388,7 @@ async function useInspectedEnvironment() {
 
 document.addEventListener('keydown', event => {
   if (!envElement('back').classList.contains('on')) return;
-  if (event.key === 'Escape') {
+  if (event.key === 'Escape' && !document.getElementById('ask-back').classList.contains('on')) {
     event.preventDefault(); event.stopImmediatePropagation();
     if (document.getElementById('dirpick-back').classList.contains('on')) dirPickCancel();
     else closeEnvironments();

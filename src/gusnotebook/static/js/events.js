@@ -103,6 +103,7 @@ let eventConnected = false;
 es.onopen = () => {
   if (eventConnected) {
     window.Connectors?.refresh();
+    window.EnvironmentCatalog?.refresh();
     load().catch(err => flash(errText(err)));
     loadSessions();
     reconcileRunWaiters();
@@ -117,6 +118,7 @@ es.onerror = () => {
 };
 es.onmessage = (e) => {
   const msg = JSON.parse(e.data);
+  if (msg.type === 'environments_changed') { window.EnvironmentCatalog?.refresh(); return; }
   if (msg.type === 'agent_ready') {
     if (msg.session === currentSession) markClaudeReady(findTerm(msg.terminal));
     return;

@@ -28,6 +28,9 @@ Commands act on the first open notebook unless you name one with -n:
     gusnb -n analysis.ipynb list           # target one tab
     gusnb -n analysis.ipynb add "df.head()"
     gusnb open analysis.ipynb              # open a tab (creates the file)
+    gusnb env list                         # saved Python environments
+    gusnb env info analysis --filter numpy # check installed packages on demand
+    gusnb env use analysis                 # bind a saved environment by name
     gusnb env                              # this notebook's interpreter
     gusnb env .venv312                     # switch it, restarting the kernel
 
@@ -296,7 +299,8 @@ def cmd_prompt_context(args):
     if len(context) > 4096:
         context = "Use the selected skills in the GusNotebook Skills panel when relevant.\n"
     # Keep input restrictions independent of the skill size guard.
-    sys.stdout.write(response.get("data_context", "") + response.get("layout_context", "") + context)
+    sys.stdout.write(response.get("data_context", "") + response.get("layout_context", "")
+                     + response.get("environment_context", "") + context)
 
 
 def cmd_skill(args):
@@ -547,6 +551,35 @@ def cmd_close(args):
 
 def cmd_env(args):
     """Show or set the interpreter this notebook's kernel runs on."""
+    if args.python == "list":
+        data = call("/api/environments/catalog")
+        print("Environments folder:", data["location"])
+        for row in data["environments"]:
+            status = "offline" if not row["available"] else "Python " + (row.get("version") or "?")
+            if row.get("ipykernel") is False:
+                status += ", no ipykernel"
+            print(f"{row['label']}  {status}  {row.get('description', '')}".rstrip())
+        return
+    if args.python in ("info", "use"):
+        if not args.name:
+            raise SystemExit("Specify an environment name. See gusnb env list.")
+        if args.python == "info":
+            data = call("/api/environments/packages?" + urllib.parse.urlencode(dict(name=args.name)))
+            print(f"{data['label']} · Python {data['version']} · {data['python']}")
+            if data.get("description"):
+                print(data["description"])
+            packages = [p for p in data["packages"] if args.filter.casefold() in p["name"].casefold()]
+            print(f"{len(packages)} matching packages" + ("" if data["ipykernel"] else " · no ipykernel"))
+            for package in packages[:40]:
+                print(package["name"], package["version"])
+            if len(packages) > 40:
+                print("Showing the first 40. Narrow with --filter PACKAGE.")
+        else:
+            data = call("/api/venv", "POST", dict(name=args.name, restart=args.restart))
+            print(f"{data['notebook']} · {data['label']} · Python {data['version']} · {data['python']}")
+        return
+    if args.name or args.filter or args.restart:
+        raise SystemExit("Use gusnb env list, env info NAME or env use NAME.")
     if not args.python:
         data = call("/api/venvs")
         print(f"{BOLD}current{RESET} {data['current']}")
@@ -796,7 +829,10 @@ def main():
 
     e = sub.add_parser("env", help="show or set this notebook's Python")
     e.add_argument("python", nargs="?",
-                   help="a virtualenv directory or python binary")
+                   help="list, info, use, a virtualenv directory or a Python binary")
+    e.add_argument("name", nargs="?", help="saved environment name for info or use")
+    e.add_argument("--filter", default="", help="filter installed package names for info")
+    e.add_argument("--restart", action="store_true", help="allow use to replace a live notebook kernel")
     e.set_defaults(fn=cmd_env)
 
     t = sub.add_parser("tunnel", help="check or renew this server's hosted tunnel without restarting the workspace")
