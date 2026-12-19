@@ -27,13 +27,13 @@ class GitManager:
             raise GitError("Project folder does not exist")
         return str(directory)
 
-    def git(self, directory, *args, cancel=None, check=True, timeout=15):
+    def git(self, directory, *args, cancel=None, check=True, timeout=15, data=None):
         git = executable("git", "GUSNOTEBOOK_GIT")
         if not git:
             raise GitError("Install Git on the computer running this workspace")
         env = self.auth.environment()
         env.update(GIT_TERMINAL_PROMPT="0", GIT_PAGER="cat", GIT_LITERAL_PATHSPECS="1", LC_ALL="C")
-        result = self.commands.run([git, "-C", directory, *args], env=env, cancel=cancel, timeout=timeout)
+        result = self.commands.run([git, "-C", directory, *args], env=env, cancel=cancel, timeout=timeout, data=data)
         if check and result.returncode:
             error = redact(result.stderr or result.stdout or "Git command failed")[-6000:]
             if any(text in error.lower() for text in ("authentication failed", "could not read username", "could not read password")):
@@ -69,6 +69,15 @@ class GitManager:
             changes.append({"path": name, "old_path": old, "status": status,
                             "staged": status[0] not in " ?", "unstaged": status[1] != " ",
                             "conflict": "U" in status or status in {"AA", "DD"}})
+        # Check staged sizes without reading notebook contents or relying on
+        # worktree files that may have changed after staging.
+        notebooks = [row["path"] for row in changes[:3000] if row["staged"] and row["status"][0] != "D" and
+                     row["path"].endswith(".ipynb") and "\n" not in row["path"]]
+        if notebooks:
+            sizes = self.git(root, "cat-file", "--batch-check=%(objectsize)",
+                             data="".join(":" + name + "\n" for name in notebooks)).stdout.splitlines()
+            state["large_notebooks"] = [name for name, n in zip(notebooks, sizes)
+                                        if n.isdecimal() and int(n) >= 1024 * 1024]
         branch = self.git(root, "symbolic-ref", "--short", "HEAD", check=False).stdout.strip()
         if not branch:
             branch = "Detached " + self.git(root, "rev-parse", "--short", "HEAD", check=False).stdout.strip()

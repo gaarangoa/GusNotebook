@@ -164,10 +164,11 @@ def main():
             expect(page.locator('#timeline-detail')).to_contain_text('demo-study')
             page.screenshot(path='/tmp/GusNotebook-retrieval.png')
             page.click('[data-save-result]')
-            expect(page.locator('#catalog-save')).to_be_disabled()
+            expect(page.locator('#catalog-destination')).to_have_value('@session')
+            expect(page.locator('#catalog-preview')).to_contain_text(str(work.resolve() / 'data/raw'))
             page.click('#catalog-new')
-            data_folder = work / 'data'
-            data_folder.mkdir()
+            data_folder = work / 'catalog' / 'data'
+            data_folder.mkdir(parents=True)
             page.fill('#catalog-path', str(data_folder))
             page.click('#catalog-apply')
             expect(page.locator('#catalog-save')).to_be_enabled()
@@ -177,6 +178,7 @@ def main():
             expect(page.locator('#catalog-back')).not_to_be_visible()
             assert 'Hello from the connector' in (data_folder / 'raw/research.json').read_text()
             page.click('[data-save-result]')
+            page.select_option('#catalog-destination', label='data')
             page.fill('#catalog-filename', 'raw/research.json')
             page.click('#catalog-save')
             expect(page.locator('#catalog-error')).to_contain_text('already exists')
@@ -208,7 +210,7 @@ def main():
             retrieval = page.evaluate("(async () => (await api('/api/connectors/activity')).events[0].id)()")
             destination = subprocess.check_output(
                 [sys.executable, '-m', 'gusnotebook.cli', 'data', 'save', retrieval], text=True).strip()
-            assert Path(destination).parent == data_folder.resolve() / 'incoming'
+            assert Path(destination).parent == work.resolve() / 'data/raw'
             assert Path(destination).read_bytes() == (data_folder / 'raw/research.json').read_bytes()
             page.click('#sidebar-data')
             panel = page.locator('#catalog-panel-list')

@@ -4,6 +4,10 @@ let gitRenderKey = '', gitActionPending = false;
 const gitMessages = new Map();
 let gitMessageRoot = null;
 
+function gitDirectory() {
+  return organizedSessionRoot() || fileState.path;
+}
+
 function syncGitPanel() {
   const visible = layoutPrefs.sidebarSection === 'git' && filesVisible();
   if (visible === gitPanelActive) return;
@@ -14,10 +18,10 @@ function syncGitPanel() {
 async function refreshGit() {
   if (gitPolling) return;
   gitPolling = true;
-  const path = fileState.path;
+  const path = gitDirectory();
   try {
     const state = await api('/api/git?' + new URLSearchParams(path ? {path} : {}));
-    if (path !== fileState.path) return;
+    if (path !== gitDirectory()) return;
     gitState = state;
     renderGit();
   } catch (error) { gitNotice(errText(error)); }
@@ -47,7 +51,10 @@ function renderGit() {
   document.getElementById('git-root').title = state.root || state.directory;
   document.getElementById('git-branch').textContent = state.root
     ? `${state.branch} · ${state.ahead} outgoing · ${state.behind} incoming` : 'No repository in this folder';
-  gitNotice(operation?.error || (state.truncated ? 'Showing the first 3,000 changed files.' : ''));
+  const large = state.large_notebooks;
+  gitNotice(operation?.error || (large?.length ?
+    'Large staged notebook (' + large[0] + '). Review embedded outputs before committing.' :
+    state.truncated ? 'Showing the first 3,000 changed files.' : ''));
   document.getElementById('git-operation').textContent = operation?.state === 'running'
     ? `${operation.action}…` : operation?.state === 'done' ? `${operation.action} completed` : operation?.state === 'canceled' ? 'Operation canceled' : '';
   document.getElementById('git-operation-cancel').hidden = operation?.state !== 'running';
@@ -100,6 +107,7 @@ function gitFilePaths(rows, unstaging) {
 let gitSubmittedMessage = null;
 async function gitAction(action, files) {
   if (!gitState || gitActionPending) return;
+  if (gitState.directory !== gitDirectory()) return refreshGit();
   const path = gitState.root || gitState.directory;
   const message = document.getElementById('git-message').value;
   gitActionPending = true; renderGit();

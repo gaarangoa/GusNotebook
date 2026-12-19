@@ -47,6 +47,12 @@ its live options above the message box. Tap an option or use the arrows to
 highlight it, then press **Enter** to confirm. **Esc** goes back. The agent
 may ask for another choice, such as a reasoning level, in the same panel.
 
+When Claude, Codex or Pi asks a question or requests approval during a task,
+Chat shows recognized menus above the message box automatically. Tap a choice
+to highlight it, then use **Enter** to confirm. Use **Space** to toggle
+checkboxes when offered. If you open a notes field or a custom answer, type
+in the message box. Your unsent draft returns when you finish answering.
+
 **Tab** fills the command without running it, so you can supply arguments.
 You can also type unlisted commands in full. Claude lists the notebook skills
 available when that terminal started. If a particular command uses an
@@ -68,8 +74,9 @@ confirm before stopping that terminal. If another app owns a Codex conversation,
 close it there and choose **Retry**, or choose **Fork** to work on a copy.
 
 For raw output, click the terminal icon beside the message box. **Back to chat**
-restores the same draft and session. If Claude asks about folder trust, click
-**Review setup**, make your choice, and send your draft once setup is complete.
+restores the same draft and session. If Claude asks about folder trust, review
+the path and make your choice in Chat. **Review setup** opens the terminal
+for setup screens that Chat doesn't recognize.
 Use **New terminal** beside the robot in the right panel to open a plain shell in the folder
 shown in **Files**. The top-right panel button shows or hides chats and terminals.
 
@@ -119,13 +126,71 @@ project logs, saved agent conversations, change recordings, and local Git commit
 It can only show what those sources retained. A change observed during a recording
 doesn't establish who made it. Use **Change history** to undo recorded changes.
 
+## Sessions and generated files
+
+Choose **+ → Session** and select an existing folder. Use **Edit session**
+to set the title, folder, agent instructions or organization later. Browsing
+Files changes the last location you see without moving the session root.
+
+- **Standard** is the default for new sessions. Folders appear as needed.
+- **Free** keeps your existing code layout and Git settings. Existing sessions
+  and the automatic first session start here.
+- **Custom** lets you rename the four top-level folders.
+
+Set **Data catalog → Artifacts directory** or use the same setting in
+**Edit session**. Select an existing local or mounted folder on the computer
+running the session. Leave it blank to use the session folder. The selected
+folder is the output root, so choose a separate one for each project if you
+want separate outputs. Changing the setting leaves previous files in place.
+
+| Contents | Standard destination | Base |
+| --- | --- | --- |
+| Notebooks, source, tests | `code/notebooks/`, `code/src/`, `code/tests/` | Session folder |
+| Downloads and saved connector results | `data/raw/` | Output root |
+| Derived datasets | `data/processed/` | Output root |
+| Trained models | `models/` | Output root |
+| HTML, PDFs and decks | `results/reports/`, `results/presentations/` | Output root |
+| Figures, tables and metrics | `results/figures/`, `results/tables/`, `results/metrics/` | Output root |
+
+Claude, Codex, Pi and inline AI receive short instructions about the current
+destinations. The CLI shows the paths or creates just the parent directories
+for a new filename. For a single catalog input, `--source` mirrors the source
+name and its folders below `raw/`. For instance, a file in the **Lab** source
+at `raw/run1/samples.csv` maps to `data/processed/Lab/run1/clean.parquet`.
+
+```sh
+gusnb data output
+gusnb data output notebooks analysis.ipynb
+gusnb data output processed clean.parquet --source /shared/lab/raw/run1/samples.csv
+gusnb data output reports summary.html
+```
+
+Catalog inputs are read-only for session outputs by default. To save a
+reusable conversion alongside an original, explicitly allow dataset writes
+in the session and use `gusnb data output standardized samples.parquet
+--source /shared/lab/raw/run1/samples.csv`. This returns a new path under
+`raw/standardized/run1/`. Writing regular outputs to a shared dataset also
+requires explicitly choosing the artifacts directory there. The source
+must be writable. Manual exports can still target a writable catalog source.
+These settings guide agents and GusNotebook tools. Shell commands and
+Python code retain their operating system permissions.
+
+Standard and Custom append missing rules to the session's `.gitignore`
+for generated data, models, results, artifacts, environments and caches.
+They leave existing rules and tracked files in place. Code, tests and
+notebooks remain eligible for Git. Repository initialization is optional.
+Review embedded notebook outputs before committing. The Git panel warns about
+staged notebooks of 1 MiB or larger. Use `git add -f results/reports/summary.html`
+to include a specific ignored report after reviewing it.
+
 ## Data catalog
 
 Select **Data catalog** in the left sidebar and choose **+ Add**. Pick
 an existing folder on the computer running GusNotebook. A mounted bucket,
 network share or external disk works like any other folder. When using a
 tunnel, add the folder on the remote computer. Each computer keeps its own
-sources and default destination across sessions.
+sources and default catalog selection across sessions. Artifact destinations
+belong to individual sessions.
 
 The first writable local folder becomes the default unless you have selected a bucket. The star
 marks it in the tree. Use **…** beside a source to change the default,
@@ -143,10 +208,11 @@ symbolic links. Select a file to copy its path or **Insert into notebook**.
 The new cell stays unexecuted until you run it. CSV headers and Parquet
 schemas are read on demand. Parquet row counts come from the file metadata.
 
-To keep a connector result in the catalog, enable **Save results** before
-the query, then select **History → Save to catalog** on the saved call.
-Choose the destination and a relative JSON filename such as
-`raw/studies.json`. GusNotebook creates missing subfolders under the
+To export a connector result, enable **Save results** before the query,
+then select **History → Save result** on the saved call. The destination
+defaults to the session's raw folder. You can also choose a writable catalog
+source. Enter a relative JSON filename such as `studies.json`.
+GusNotebook creates missing subfolders under the
 destination and refuses to overwrite a file. The exported JSON contains
 the MCP result. Anyone with access to the destination can read it subject
 to the filesystem's permissions. The original snapshot stays in session
@@ -164,13 +230,13 @@ gusnb data list raw
 gusnb data search TCGA
 gusnb data info raw/mutations.parquet
 gusnb data register processed/summary.csv --note "Study totals"
-gusnb data save RETRIEVAL_ID raw/studies.json
+gusnb data save RETRIEVAL_ID studies.json
 ```
 
 Source settings and optional registration records live in
 `data-catalog.json` and `data-receipts/` under the app's state directory.
-The CLI save command uses the default folder. Omitting the filename saves
-under `incoming/` with a unique name based on the retrieval ID.
+The CLI save command uses session raw storage. Omitting the filename
+uses the connector name and retrieval ID.
 
 ### Data for a notebook or HTML document
 
@@ -247,9 +313,8 @@ gusnb data info s3://research-lake/genomics/genes.parquet
 gusnb data download s3://research-lake/genomics/genes.parquet raw/genes.parquet
 ```
 
-The download command uses the default local folder, or the first writable
-local folder if the default is a bucket. The browser lets you pick a
-different local destination before the transfer.
+The download command uses the session's raw folder. The browser also
+lets you pick a writable local catalog destination before the transfer.
 
 ## MCP connectors
 
@@ -469,24 +534,11 @@ full recorded history, including deleted steps and output versions, and export
 the audit log as `.jsonl`. Ordinary `.ipynb` notebooks remain available.
 [Get started with scientific notebooks](docs/gspy.md).
 
-Use **+ → Project**, then start a new chat with Claude, Codex, or Pi while
-browsing the project folder to create reports backed by your approved data.
-It opens the HTML and linked Jupyter notebook in normal workspace tabs, manages
-Python with uv, and keeps the Python analysis and plotting code visible
-in the notebook. Executed outputs are embedded into your HTML layout with
-notebook links. Git/GitHub track `code/` and its notebooks; `code/tests/`, data,
-environments and results are ignored. Projects use `code/`, `data/`, and `results/`.
-In a registered folder or subfolder, agents can look up paths with
-`gusnb project context` and read workflow requirements with `gusnb project rules`.
-Outside them, agents keep the normal notebook/HTML workflow. Approved data stays
-at its original path; registration creates no dataset copies. In **Files**, open `data/access.yaml` and list
-the files and directories you approve. Agents check `gusnb project inputs` and
-GusNotebook checks it when registering sources. Terminal and Python processes
-still retain their host permissions. Processed datasets
-live in `data/processed/`. Open `data/README.md` in **Files** to see the links
-from recorded datasets to their inputs, transformations, producing code, and
-agent/user request history.
-[Analysis project setup and workflow](docs/analysis-projects.md).
+For the optional [linked analysis workflow](docs/analysis-projects.md),
+use `gusnb project create NAME /parent/folder` or `gusnb project open PROJECT_ID`.
+These managed projects keep their own layout, input permissions in
+`data/access.yaml`, notebook-backed reports, environment and provenance
+rules. Ordinary sessions need no managed project setup.
 
 Normal launches show startup details, login prompts, and warnings/errors only.
 Add `--verbose` to show HTTP requests and detailed tunnel logs when troubleshooting.

@@ -6,7 +6,7 @@ import re
 from flask import Blueprint, jsonify, request
 
 from . import catalog_s3 as s3
-from . import document_data as access
+from . import document_data as access, session_layout
 from .connector_auth import ConnectorError
 from .connector_lineage import loader
 from .connector_routes import body, browser, state, workspace
@@ -69,6 +69,32 @@ def allowed():
     return jsonify(inputs=inputs[offset:offset + 20], next_offset=offset + 20 if len(inputs) > offset + 20 else None)
 
 
+@data_routes.route("/output", methods=["GET", "POST"])
+def session_output():
+    session = workspace()
+    if request.method == "GET":
+        return jsonify(session_layout.describe(session))
+    data = body()
+    scope = access.agent_scope()
+    source = data.get("source")
+    if source is not None and not isinstance(source, str):
+        raise CatalogError("Give a catalog file path.")
+    if scope and source:
+        scope.require(source)
+    if scope and data.get("kind") == "standardized":
+        raise access.DataDenied("Shared writes are unavailable while document inputs are restricted.")
+    path = session_layout.output(session, state().data_catalog, data.get("kind"), data.get("filename"), source)
+    return jsonify(path=str(path))
+
+
+def raw_destination(session, filename):
+    if isinstance(filename, str) and filename.startswith("raw/"):
+        filename = filename[4:]
+    path = session_layout.output(session, state().data_catalog, "raw", filename)
+    return ({"path": str(path.parent), "kind": "local"}, Path(path.name),
+            dict(absolute=str(path), path=path.name, source=None))
+
+
 @data_routes.get("/sources")
 def sources():
     return jsonify(sources=catalog_view().sources())
@@ -100,7 +126,15 @@ def check():
 def transfer():
     if access.agent_scope():
         raise access.DataDenied("Catalog changes and transfers require the user while document data is restricted.")
-    return jsonify(state().data_catalog.transfer(body(), workspace(), allow_upload=browser()))
+    data = body()
+    session = workspace()
+    local = None
+    if not data.get("destination") or request.headers.get("X-Terminal-Id"):
+        source, item = state().data_catalog.resolve(data.get("source", ""), data.get("path"))
+        if not s3.remote(source):
+            raise CatalogError("Choose an S3 object to download.")
+        local = raw_destination(session, data.get("filename") or item.name)
+    return jsonify(state().data_catalog.transfer(data, session, allow_upload=browser(), local=local))
 
 
 @data_routes.get("/list")
@@ -137,8 +171,11 @@ def save():
     if not isinstance(key, str):
         raise CatalogError("Select a saved result.")
     event, snapshot = state().connectors.history.snapshot(session, key)
-    path = data.get("path") or f'incoming/{event["connector"]}-{key}.json'
-    return jsonify(state().data_catalog.save(data.get("source", ""), path, session, event, snapshot))
+    name = f'{event["connector"]}-{key}.json'
+    session_raw = not data.get("source") or request.headers.get("X-Terminal-Id")
+    path = data.get("path") or (name if session_raw else "incoming/" + name)
+    local = raw_destination(session, path) if session_raw else None
+    return jsonify(state().data_catalog.save(data.get("source", ""), path, session, event, snapshot, local=local))
 
 
 def file_loader(path):

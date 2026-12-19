@@ -131,6 +131,9 @@
         <button id="catalog-panel-browse" class="strip-new" title="Browse all sources" aria-label="Browse all sources" aria-haspopup="dialog"><span data-icon="search"></span></button>
         <button id="catalog-panel-add" class="strip-new strip-add" title="Add source" aria-label="Add source" aria-haspopup="dialog"><span data-icon="plus"></span> Add</button>
       </div>
+      <button id="catalog-artifacts" type="button" aria-haspopup="dialog" onclick="openSessionInstr(currentSession,event,true)">
+        <span data-icon="folderOpen"></span><span>Artifacts directory<small id="catalog-artifacts-path"></small></span><span data-icon="edit"></span>
+      </button>
       <div class="connector-body" id="catalog-panel-list"></div>
     </section>
 
@@ -193,9 +196,9 @@
 
     <!-- Create menu, anchored to the + button in the workspace controls. -->
     <div class="new-menu" id="new-menu" role="menu" aria-label="Create">
-      <div class="new-item" role="menuitem" tabindex="-1" onclick="newFromMenu('project')">
-        <span class="ni" data-icon="folder"></span>
-        <span class="nl">Project</span>
+      <div class="new-item" role="menuitem" tabindex="-1" onclick="newFromMenu('session')">
+        <span class="ni" data-icon="sessions"></span>
+        <span class="nl">Session</span>
       </div>
       <div class="new-item" role="menuitem" tabindex="-1" onclick="newFromMenu('notebook')">
         <span class="ni" data-icon="notebook"></span>
@@ -454,7 +457,7 @@
             <span id="catalog-connection" role="status"></span></div>
         </div>
         <label class="dc-inline"><input type="checkbox" id="catalog-writable">Allow catalog saves</label>
-        <label class="dc-inline"><input type="checkbox" id="catalog-default">Default save location</label>
+        <label class="dc-inline"><input type="checkbox" id="catalog-default">Default catalog source</label>
       </div>
       <div class="mfoot">
         <button type="button" id="catalog-remove" class="tb">Remove source</button><span class="grow"></span>
@@ -961,14 +964,54 @@ results = pd.read_csv(<span class="sample-string">"data.csv"</span>)</pre><p>Rea
       <button type="button" class="help-close" onclick="closeSessionInstr()" aria-label="Close editor"><span data-icon="close"></span></button>
     </div>
     <div class="mbody">
+      <div id="sinstr-basics">
+        <div class="field">
+          <label for="sinstr-name">Title</label>
+          <input type="text" id="sinstr-name" autocomplete="off" required pattern=".*\S.*">
+        </div>
+        <div class="field">
+          <label for="sinstr-root">Session folder</label>
+          <div class="row">
+            <input type="text" id="sinstr-root" required spellcheck="false" autocomplete="off">
+            <button type="button" class="btn" id="sinstr-root-pick" aria-label="Choose session folder" title="Choose session folder"><span data-icon="folderOpen"></span></button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="sinstr-text">Agent instructions</label>
+          <textarea id="sinstr-text" rows="3" spellcheck="false"></textarea>
+        </div>
+        <div class="field">
+          <label for="sinstr-organization">Organization</label>
+          <select id="sinstr-organization">
+            <option value="standard">Standard</option>
+            <option value="free">Free</option>
+            <option value="custom">Custom</option>
+          </select>
+          <div id="sinstr-folders" hidden>
+            {% for folder in ['code','data','models','results'] %}
+            <label>{{ folder | capitalize }}<input type="text" data-folder="{{ folder }}" autocomplete="off" maxlength="100"></label>
+            {% endfor %}
+          </div>
+          <div class="fhelp" id="sinstr-help"></div>
+        </div>
+      </div>
       <div class="field">
-        <label for="sinstr-name">Title</label>
-        <input type="text" id="sinstr-name" autocomplete="off" required pattern=".*\S.*">
+        <label for="sinstr-artifacts">Artifacts directory</label>
+        <div class="row">
+          <input type="text" id="sinstr-artifacts" spellcheck="false" placeholder="Use session folder" autocomplete="off">
+          <button type="button" class="btn" id="sinstr-artifacts-pick" aria-label="Choose artifacts directory" title="Choose artifacts directory"><span data-icon="folderOpen"></span></button>
+        </div>
+        <div class="fhelp" id="sinstr-preview"></div>
       </div>
-      <div class="field" style="margin-bottom:0">
-        <label for="sinstr-text">Agent instructions</label>
-        <textarea id="sinstr-text" rows="6" spellcheck="false"></textarea>
+      <div class="field">
+        <label for="sinstr-writes">Shared datasets</label>
+        <select id="sinstr-writes">
+          <option value="off">Read only</option>
+          <option value="on">Allow selected outputs and reusable copies</option>
+        </select>
+        <div class="fhelp" id="sinstr-reuse" hidden>Only writable datasets can receive selected outputs. Reusable copies go in raw/standardized/.</div>
       </div>
+      <div id="sinstr-error" role="alert" hidden></div>
     </div>
     <div class="mfoot">
       <span class="grow"></span>
@@ -978,7 +1021,6 @@ results = pd.read_csv(<span class="sample-string">"data.csv"</span>)</pre><p>Rea
   </form>
 </div>
 
-{% include 'projects.html' %}
 <script src="{{ BASE_URL }}/static/vendor/vendor.js"></script>
 <script src="{{ BASE_URL }}/static/vendor/gspy-quill.js"></script>
 <script src="{{ BASE_URL }}/static/vendor/d3-source.js"></script>

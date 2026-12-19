@@ -956,7 +956,7 @@ def main():
         pg.wait_for_selector("#new-menu.on", timeout=10000)
         check("creation entries, each with an icon",
               [t.strip() for t in pg.locator("#new-menu .nl").all_inner_texts()],
-              ["Project", "Notebook", "Text file", "Folder", "Environment"])
+              ["Session", "Notebook", "Text file", "Folder", "Environment"])
         check("icons present",
               pg.locator("#new-menu .ni svg.icon").count(),
               5)
@@ -1032,12 +1032,13 @@ def main():
         go_to(pg, FIX)
         # The session ID changes before the new workspace's tabs and Files
         # location have loaded. Await the same action the sidebar starts.
-        pg.evaluate("() => { window.newSessionDone = newSession(); }")
-        answer_name(pg, "Second")
-        pg.evaluate("window.newSessionDone")
+        pg.evaluate("newSession()")
+        pg.fill("#sinstr-name", "Second")
+        pg.click("#sinstr-save")
         pg.wait_for_function(
             f"currentSession && currentSession !== {json.dumps(first_session)}",
             timeout=30000)
+        pg.wait_for_function("booted && tabs.length === 0 && fileState.path")
         check("a new session starts empty", pg.evaluate("tabs.length"), 0)
         expect(pg).to_have_title("Second")
         check("rooted where the panel was", pg.evaluate("fileState.path"),
@@ -1946,6 +1947,8 @@ def main():
         post("/api/prompt", {"prompt": ""})
 
         print("\n-- dotfiles are hidden until the .* toggle is enabled")
+        if not pg.locator('#sidebar-files-pane').is_visible():
+            pg.click('#sidebar-files')
         pg.evaluate(f"browse('{APP_DIR}')")
         pg.wait_for_function(f"fileState.path === '{APP_DIR}'", timeout=10000)
         names = pg.eval_on_selector_all(
@@ -2055,7 +2058,7 @@ def main():
                sorted(p.name for p in (pkg_dir / "static" / "js").glob("*.js"))],
               [True, ["accessibility.js", "accounts.js", "actions.js", "agent-chat.js", "agent-commands.js", "agent-session-folders.js",
                       "agent-sessions.js", "appearance.js", "auth.js", "browser.js", "cells.js",
-                      "comment-ranges.js", "connectors.js", "core.js", "data-catalog.js", "document-data.js", "editor.js", "environments.js", "events.js", "git.js", "gspy-editor.js",
+                      "comment-ranges.js", "connector-callback.js", "connectors.js", "core.js", "data-catalog.js", "document-data.js", "editor.js", "environments.js", "events.js", "git.js", "gspy-editor.js",
                       "gspy.js", "history.js", "icons.js", "json-view.js", "layout.js", "markdown.js",
                       "markup-view.js", "mermaid.js", "panels.js", "projects.js", "selection-comments.js", "tabular.js",
                       "terminal-clipboard.js", "terminal-compact.js", "terminals.js", "timeline.js", "tunnels.js"]])

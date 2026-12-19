@@ -43,7 +43,6 @@ const modalClosers = {
   'catalog-back': () => DataCatalog.escape(),
   'timeline-back': () => Timeline.close(),
   'agent-history-back': () => AgentHistory.close(),
-  'project-create-back': () => ProjectWorkspace.closeCreate(),
   'gspy-dialog-back': closeGspyDialog,
   'settings-back': closeSettings, 'environment-back': closeEnvironments, 'history-back': closeHistory,
   'dirpick-back': dirPickCancel, 'ask-back': () => askDone(false), 'prov-back': () => provenanceDone(false),

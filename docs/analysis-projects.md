@@ -1,7 +1,9 @@
 # Reports backed by notebooks
 
-Create or open a project with **+ → Project**. While browsing its folder,
-start a new chat with Claude, Codex, or Pi on the right. HTML and notebook
+For everyday work, start a [session](../README.md#sessions-and-generated-files).
+This guide covers the optional managed workflow. Run `gusnb project create NAME /parent/folder`
+or `gusnb project open PROJECT_ID` in a GusNotebook terminal to use it.
+Start Claude, Codex, or Pi in that project folder. HTML and notebook
 tabs open in the center. The prompt identifies the project and reminds the
 agent to check input permissions. Detailed information is available on demand.
 The **project-report**, **html-slide-deck** and **d3-visualization** skills

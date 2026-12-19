@@ -62,13 +62,14 @@ class Commands:
                 if output:
                     output(chunk.decode("utf-8", "replace"))
         try:
-            if data:
-                process.stdin.write(data.encode())
-            process.stdin.close()
+            # Git may emit results while reading a batch of staged notebook paths.
             for key in chunks:
                 thread = threading.Thread(target=read, args=(getattr(process, key), key), daemon=True)
                 thread.start()
                 readers.append(thread)
+            if data:
+                process.stdin.write(data.encode())
+            process.stdin.close()
             while process.poll() is None:
                 if self.closed.wait(.05) or (cancel and cancel.is_set()):
                     raise GitError("Canceled")

@@ -23,7 +23,7 @@ body:has(#catalog-back.on, #timeline-back.on) .flash { z-index: 89; }
 
 #catalog-dialog { font-size: var(--ui-size); color: var(--text); }
 #catalog-dialog.dc-wide { width: min(1020px, 95vw); }
-#catalog-dialog .mhead > span:first-child, #catalog-tree [aria-label="Default save location"] { color: var(--accent); }
+#catalog-dialog .mhead > span:first-child, #catalog-tree [aria-label="Default catalog source"] { color: var(--accent); }
 #catalog-dialog .tb, .dc-inline { display: flex; align-items: center; gap: 7px; }
 #catalog-dialog .tb, #catalog-dialog .icon { flex: none; }
 #catalog-dialog form { overflow: auto; }
@@ -48,8 +48,8 @@ body:has(#catalog-back.on, #timeline-back.on) .flash { z-index: 89; }
 #catalog-tree .agent-folder-overview { min-width: 0; margin: 0; padding: 7px 6px; gap: 7px; }
 #catalog-tree .dc-inline { gap: 2px; }
 #catalog-tree small { white-space: nowrap; color: var(--muted); margin-left: auto; }
-#catalog-tree [aria-label="Default save location"] { margin-left: auto; display: flex; }
-#catalog-tree [aria-label="Default save location"] svg { width: 13px; fill: currentColor; }
+#catalog-tree [aria-label="Default catalog source"] { margin-left: auto; display: flex; }
+#catalog-tree [aria-label="Default catalog source"] svg { width: 13px; fill: currentColor; }
 #catalog-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 #catalog-toolbar { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border); }
 .dc-location { flex: 1; min-width: 0; }

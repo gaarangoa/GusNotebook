@@ -41,28 +41,26 @@ async function browse(path) {
   });
   renderCrumbs(data.path);
   renderFileList(data.entries);
-  rememberRoot(data.path, previousPath);
+  rememberBrowserPath(data.path, previousPath);
   return true;
 }
 
-/* Where you browsed becomes the session's root, so switching back lands you
- * where you left off rather than where the session was first created. Fired on
- * every navigation, so it's debounced and skips no-ops. */
+/* Restore the last Files location without changing the session output root. */
 const rootTimers = new Map();
 
-function rememberRoot(path, previousPath) {
+function rememberBrowserPath(path, previousPath) {
   if (!currentSession || !path) return;
   const sid = currentSession;
   const s = sessionList.find(x => x.id === sid);
   // Opening a terminal can refresh sessionList while a folder save is pending.
   // A navigation must still supersede that save even if the cached root matches.
-  if ((!previousPath || previousPath === path) && s && s.root === path && !rootTimers.has(sid)) return;
-  if (s) s.root = path;                  // locally, so the check above settles
+  if ((!previousPath || previousPath === path) && s && s.browser_path === path && !rootTimers.has(sid)) return;
+  if (s) s.browser_path = path;                  // locally, so the check above settles
   clearTimeout(rootTimers.get(sid));
   rootTimers.set(sid, setTimeout(() => {
     rootTimers.delete(sid);
     api('/api/sessions/' + encodeURIComponent(sid),
-        {method: 'POST', body: JSON.stringify({root: path})}).catch(() => {});
+        {method: 'POST', body: JSON.stringify({browser_path: path})}).catch(() => {});
   }, 600));
 }
 
@@ -705,7 +703,7 @@ if (workspaceTools.firstElementChild?.id === 'settings-button') {
 workspaceTools.insertAdjacentHTML('afterbegin', `
   <button type="button" class="files-btn icon-button" id="tab-new" aria-label="Create new" aria-haspopup="menu"
           aria-expanded="false" aria-controls="new-menu" onclick="toggleNewMenu(event)"
-          title="New project, notebook, text file, folder or environment">${icon('plus')}</button>`);
+          title="New session, notebook, text file, folder or environment">${icon('plus')}</button>`);
 
 function renderTabs() {
   const strip = document.getElementById('tabs');
@@ -826,7 +824,7 @@ function toggleNewMenu(ev) {
 /** One entry from the + menu. Everything lands in the browsed directory. */
 function newFromMenu(what) {
   closeNewMenu();
-  if (what === 'project') return ProjectWorkspace.open();
+  if (what === 'session') return newSession();
   if (what === 'notebook') return newNotebook();
   if (what === 'text') return newFile();
   if (what === 'folder') return newFolder();

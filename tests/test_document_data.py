@@ -88,6 +88,10 @@ class DocumentDataTests(unittest.TestCase):
         self.save(self.selection[2:], self.html)
         for kind in ('codex', 'claude', 'pi'):
             self.term.kind = kind
+            hint = self.http.post('/api/prompt', headers=self.agent, json=dict(prompt='Plan')).json['layout_context']
+            self.assertIn('gusnb data output', hint)
+            self.assertIn(self.session.root, hint)
+            self.assertNotIn('SENSITIVE_RECORD', hint)
             document_data.queue_message(self.session, self.term, self.nb, 'Summarize')
             self.state.store.set_active(self.session.id, self.html)
             context = self.prompt(turn_id='first')

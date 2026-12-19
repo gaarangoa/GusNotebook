@@ -278,7 +278,7 @@ def command_for(kind, instructions=None, restrictions=None, resume=None, workspa
     servers = state.connectors.servers(provider, workspace) if state else {}
     mcp = connectors.launch_args(provider, servers)
     if state and state.data_catalog.configured():
-        hint = "Data locations and default save folder: 'gusnb data sources'."
+        hint = "Input catalog: 'gusnb data sources'. Session outputs: 'gusnb data output'."
         instructions = "\n".join(filter(None, (instructions, hint)))
     if servers and any(item["snapshots"] for item in state.connectors.records(workspace)):
         hint = "For traceable MCP data use `gusnb connector history`, then `gusnb connector import ID` for a saved result."

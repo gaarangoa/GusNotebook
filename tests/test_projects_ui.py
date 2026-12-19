@@ -234,13 +234,8 @@ def main():
         page.evaluate("openTerminalClipboard(findTerm(activeTerm), 'paste')")
         expect(page.get_by_label('Terminal text', exact=True)).to_be_visible()
         page.evaluate('closeTerminalClipboard(false)')
-        # The optional + shortcut is a small setup dialog, not another workspace.
-        page.locator('#tab-new').click()
-        page.get_by_role('menuitem', name='Project', exact=True).click()
-        expect(page.locator('#project-create-back')).to_be_visible()
-        page.locator('#project-existing').select_option(pid)
-        page.get_by_role('button', name='Open project', exact=True).click()
-        expect(page.locator('#project-create-back')).not_to_be_visible()
+        # Existing linked projects remain openable through their original CLI.
+        command('open', pid)
         expect(page.locator('#html-preview-frame')).to_be_visible()
 
         # A separate question can run shared Python logic in a named notebook,
@@ -364,13 +359,8 @@ def main():
         assert any(item['id'] == ordinary_id and 'Describe this notebook' in item['text'] for item in sent['writes'])
         assert not any(item['id'] == terminal_id and 'Describe this notebook' in item['text'] for item in sent['writes'])
 
-        # The setup dialog accepts the same titles as the terminal.
-        page.locator('#tab-new').click()
-        page.get_by_role('menuitem', name='Project', exact=True).click()
-        page.locator('#project-location').fill(str(work))
-        page.locator('#project-name').fill('DNA Study-02')
-        page.get_by_role('button', name='Create project', exact=True).click()
-        expect(page.locator('#project-create-back')).not_to_be_visible()
+        # The legacy workflow remains available explicitly, outside the session UI.
+        command('create', 'DNA Study-02', str(work))
         expect(frame.get_by_role('heading', name='DNA Study-02', exact=True)).to_be_visible()
         assert (work / 'DNA Study-02/code/notebooks/analysis.ipynb').is_file()
         check_toolbar('#textpane .thead')

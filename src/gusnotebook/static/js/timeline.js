@@ -308,7 +308,7 @@ window.Timeline = (() => {
       (e.kind === 'mcp' ? retrievalDetails(e) :
         e.body && e.body !== e.title ? '<p class="tl-body">' + html(e.body) + '</p>' : '') +
       (e.kind === 'mcp' && e.saved ? '<button data-import-result>' + icon('notebook') + 'Send to notebook</button>' +
-        '<button data-save-result>' + icon('database') + 'Save to catalog</button>' :
+        '<button data-save-result>' + icon('database') + 'Save result</button>' :
         e.kind === 'mcp' && e.status === 'completed' ? '<p class="tl-trail">Metadata only. Enable Save results in Connectors before retrieving again.</p>' : '') +
       (missingReply ? '<p class="tl-trail">No saved reply is linked to this request in this view.</p>' : '') +
       (versions ? '<div class="tl-row"><h3>' + (e.kind === 'run' ? 'Executed source' : 'Revision') +

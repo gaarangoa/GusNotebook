@@ -155,7 +155,7 @@ window.DataCatalog = (() => {
     selected = null;
     folder = '';
     el('search').value = '';
-    view(event ? 'export' : 'browser', event ? 'Save to catalog' : 'Data catalog');
+    view(event ? 'export' : 'browser', event ? 'Save result' : 'Data catalog');
     el('tree').replaceChildren();
     el('files').replaceChildren();
     el('details').hidden = el('toolbar').hidden = el('table').hidden = el('more').hidden = true;
@@ -165,7 +165,7 @@ window.DataCatalog = (() => {
     el('preview').textContent = '';
     el('save').disabled = true;
     el('back').classList.add('on');
-    if (event) el('filename').value = 'incoming/' + event.connector + '-' + event.retrievals[0] + '.json';
+    if (event) el('filename').value = event.connector + '-' + event.retrievals[0] + '.json';
     syncModals();
     await refresh(target.id, target);
   }
@@ -300,16 +300,26 @@ window.DataCatalog = (() => {
     finally { el('apply').disabled = el('remove').disabled = false; }
   }
 
+  function sessionRaw() {
+    const session = sessionList.find(s => s.id === currentSession);
+    if (!session) return null;
+    const data = session.organization === 'custom' ? session.folders.data : 'data';
+    const base = (session.artifacts || session.root).replace(/\/$/, '');
+    return {id:'@session', name:'Session · ' + data + '/raw', path:base + '/' + data + '/raw'};
+  }
+
   function exportForm(id) {
     const upload = transfer?.direction === 'upload';
     const action = transfer ? upload ? 'Upload' : 'Download' : 'Save';
-    view('export', transfer ? action + (upload ? ' to S3' : ' to local folder') : 'Save to catalog');
+    view('export', transfer ? action + (upload ? ' to S3' : ' to local folder') : 'Save result');
     el('save').textContent = action;
     el('origin').hidden = !transfer;
     el('origin').textContent = transfer?.absolute || '';
     el('output-label').textContent = transfer ? 'File name or relative path' : 'JSON file';
     const choices = sources.filter(row => row.writable && (!transfer || cloud(row) === upload));
-    const first = choices.find(row => row.id === id) || choices.find(row => row.default) || choices[0];
+    const raw = !upload && sessionRaw();
+    if (raw) choices.unshift(raw);
+    const first = choices.find(row => row.id === id) || raw || choices.find(row => row.default) || choices[0];
     if (!choices.length) choices.push({id:'', name:upload ? 'Add a writable bucket' : 'Add a writable folder'});
     el('destination').replaceChildren(...choices.map(row => new Option(row.name, row.id)));
     el('destination').value = first?.id || '';
@@ -318,8 +328,11 @@ window.DataCatalog = (() => {
   }
 
   function preview() {
-    const dest = source(el('destination').value);
-    el('preview').textContent = dest ? dest.path.replace(/\/$/, '') + '/' + el('filename').value : '';
+    const id = el('destination').value;
+    const dest = id === '@session' ? sessionRaw() : source(id);
+    const file = el('filename').value;
+    const name = id === '@session' ? file.replace(/^raw\//, '') : file;
+    el('preview').textContent = dest ? dest.path.replace(/\/$/, '') + '/' + name : '';
     el('save').disabled = !dest;
   }
 
@@ -327,16 +340,17 @@ window.DataCatalog = (() => {
     const ticket = ++serial, button = el('save'), label = button.textContent;
     if ((event || transfer).session !== currentSession) return error('Session changed.');
     const dest = el('destination').value, filename = el('filename').value;
+    const destination = dest === '@session' ? '' : dest;
     const fields = el('export').querySelectorAll('button, input, select');
     for (const field of fields) field.disabled = true;
     button.textContent = transfer ? transfer.direction === 'upload' ? 'Uploading…' : 'Downloading…' : 'Saving…';
     error();
     try {
       const saved = transfer
-        ? await post('transfer', {source:transfer.source, path:transfer.path, etag:transfer.etag, destination:dest, filename})
-        : await post('save', {retrieval:event.retrievals[0], source:dest, path:filename});
+        ? await post('transfer', {source:transfer.source, path:transfer.path, etag:transfer.etag, destination, filename})
+        : await post('save', {retrieval:event.retrievals[0], source:destination, path:filename});
       if (ticket === serial) {
-        if (transfer) {
+        if (transfer && saved.source) {
           transfer = null;
           view('browser', 'Data catalog');
           select(saved.source, saved.path.split('/').slice(0,-1).join('/'));
@@ -363,7 +377,7 @@ window.DataCatalog = (() => {
       button.title = path || row.path + (row.writable ? '' : ' · Read-only');
       button.setAttribute('aria-pressed', current && folder === path);
       button.innerHTML = icon(glyph) + '<span class="agent-folder-name">' + html(name) + '</span>';
-      if (!path && row.default) button.innerHTML += '<span title="Default save location" aria-label="Default save location">' + icon('star') + '</span>';
+      if (!path && row.default) button.innerHTML += '<span title="Default catalog source" aria-label="Default catalog source">' + icon('star') + '</span>';
       if (!path && !row.writable) button.innerHTML += '<small>Read-only</small>';
       button.onclick = () => select(row.id, path);
       line.append(button);

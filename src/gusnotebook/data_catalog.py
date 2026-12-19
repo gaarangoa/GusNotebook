@@ -333,7 +333,7 @@ class DataCatalog:
         except OSError:
             raise CatalogError("The file was saved but its retrieval metadata could not be recorded.") from None
 
-    def save(self, key, value, session, event, snapshot):
+    def save(self, key, value, session, event, snapshot, *, local=None):
         """Materialize an explicitly selected, verified MCP result without replacing files."""
         relative = _relative(value)
         if relative.suffix.lower() != ".json":
@@ -341,7 +341,7 @@ class DataCatalog:
         blob = read_file(snapshot.parent.resolve() / snapshot.name, LIMIT)
         if hashlib.sha256(blob).hexdigest() != event["sha256"]:
             raise CatalogError("The saved result has changed.")
-        dest, local, result = self._destination(key, relative)
+        dest, local, result = local or self._destination(key, relative)
         if s3.remote(dest):
             revision = s3.upload(dest, local, io.BytesIO(blob), len(blob))
         else:
@@ -349,10 +349,10 @@ class DataCatalog:
         self._remember(dest, result, revision, session, event)
         return result
 
-    def transfer(self, data, session, *, allow_upload):
+    def transfer(self, data, session, *, allow_upload, local=None):
         source, relative = self.resolve(data.get("source", ""), data.get("path"))
         filename = _relative(data.get("filename") or relative.name)
-        dest, target, result = self._destination(data.get("destination", ""), filename)
+        dest, target, result = local or self._destination(data.get("destination", ""), filename)
         if s3.remote(dest) == s3.remote(source):
             raise CatalogError("Choose one local folder and one S3 source.")
         if s3.remote(dest) and not allow_upload:

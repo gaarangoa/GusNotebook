@@ -88,6 +88,8 @@ def main():
         expect(page.locator('#catalog-copy')).to_have_attribute('title', 'Copy S3 URI')
         page.screenshot(path='/tmp/GusNotebook-s3-metadata.png')
         page.click('#catalog-transfer')
+        expect(page.locator('#catalog-preview')).to_contain_text(str(local.parent / 'data/raw/genes.parquet'))
+        page.select_option('#catalog-destination', label='Local data')
         expect(page.locator('#catalog-preview')).to_contain_text(str(local))
         page.fill('#catalog-filename', 'raw/genes.parquet')
         page.click('#catalog-save')
@@ -98,7 +100,9 @@ def main():
         assert root + 'study.csv' in cli('search', 'STUDY')
         assert 'secret.csv' not in cli('search', 'secret')
         assert 'Inferred on read' in cli('info', root + 'study.csv')
-        assert Path(cli('download', root + 'study.csv', 'raw/study.csv').strip()).read_text() == 'id,n\nA,3\n'
+        downloaded = Path(cli('download', root + 'study.csv', 'raw/study.csv').strip())
+        assert downloaded == local.parent / 'data/raw/study.csv'
+        assert downloaded.read_text() == 'id,n\nA,3\n'
         page.fill('#catalog-search', 'info.json')
         page.press('#catalog-search', 'Enter')
         page.locator('#catalog-files').get_by_text('info.json', exact=False).click()

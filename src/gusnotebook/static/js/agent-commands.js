@@ -118,7 +118,8 @@ window.AgentCommands = (() => {
 
     function show() {
       close();
-      if (!/^\/[\p{L}\p{N}_:-]*$/u.test(field.value) || field.readOnly || field.disabled) return;
+      if (terminal?.commandPanel?.active || !/^\/[\p{L}\p{N}_:-]*$/u.test(field.value) ||
+          field.readOnly || field.disabled) return;
       const kind = selectedAgentKind(terminal);
       const commands = {...suggestions[kind]};
       if (kind === 'claude') {
@@ -199,13 +200,57 @@ window.AgentCommands = (() => {
   // the part that replaced the prompt. The agent owns the selected item,
   // keyboard shortcuts and transitions to subsequent menus.
   const marker = /^\s*[›❯→]\s+/;
-  const numbered = /^\s*(?:[›❯]\s+)?\d+\.\s+(.+)/;
+  const numbered = /^\s*(?:[›❯→]\s+)?\d+\.\s+(.+)/;
   const rule = /^\s*[─━▔]{5,}\s*$/;
   function screen(t) {
     const b = t.term.buffer.active;
     const rows = Array.from({length:t.term.rows}, (_, i) =>
       b.getLine(b.baseY + i)?.translateToString(true).trimEnd() || '');
     return {rows, cursor:b.cursorY, column:b.cursorX};
+  }
+
+  // Unlike a slash command, a question can arrive on any turn, at startup
+  // or on reconnect. Require a live selection AND the CLI's keyboard footer.
+  // Only include the current dialog, never the transcript above it.
+  function questionView(kind, {rows, cursor, column}) {
+    let end = rows.findLastIndex(Boolean) + 1;
+    let start = 0;
+    if (kind === 'pi') {
+      // Pi leaves its cwd and token counter underneath the framed chooser.
+      const bottom = rows.findLastIndex(s => rule.test(s));
+      if (bottom < 0 || bottom < end - 5) return null;
+      start = rows.slice(0, bottom).findLastIndex(s => rule.test(s)) + 1;
+      if (!start || bottom - start < 3) return null;
+      end = bottom;
+      while (end > start && !rows[end - 1]) end--;
+    }
+    if (!/\b(?:cancel|interrupt|back|confirm|select|submit|answer|all|toggle|notes|exit|close|amend|explain)$/i
+        .test(rows[end - 1])) return null;
+
+    if (kind === 'claude') start = rows.slice(0, end).findLastIndex(s => rule.test(s)) + 1;
+    const index = rows.findLastIndex((s, i) => i >= start && i < end && marker.test(s) &&
+      (kind !== 'codex' || numbered.test(s)));
+    if (index < 0) return null;
+    const footer = rows.slice(Math.max(index + 1, end - 5), end).join(' ').replace(/\s+/g, ' ').trim();
+    if (!/\besc(?:ape)?(?:\/ctrl\+c)? (?:to )?(?:cancel|interrupt|back|exit|close|clear notes)\b/i.test(footer)) return null;
+    // Claude's permission menu may only advertise Tab and Esc. When editing
+    // the decision the cursor moves from the arrow into the selected label.
+    const permission = kind === 'claude' && start > 0 && numbered.test(rows[index]) &&
+      !/\b(?:enter|space)\b/i.test(footer);
+    if (!permission && !/\b(?:enter|space) (?:to )?(?:select|confirm|submit|toggle|accept|continue)\b/i.test(footer)) return null;
+    if (!start) {
+      // Codex doesn't draw a top border. Anchor at the question or approval
+      // heading so the command, reason and environment stay visible together.
+      start = rows.slice(0, index).findLastIndex(s => /^(?:[›❯•◦⏺] (?!\d+\.)|[─━▔]{5,})/.test(s)) + 1;
+      const heading = rows.slice(start, index).findIndex(s =>
+        /^\s*(?:Question \d+\/\d+\b|Would you like\b|Do you (?:want|trust)\b|Implement this plan\?|Allow\b|Trust this folder\?|Quick safety check)/i.test(s));
+      if (heading >= 0) start += heading;
+      else if (!numbered.test(rows[index])) return null;
+    }
+    if (cursor < start || cursor > end + 1) return null;
+    return {dialog:true, rows:rows.slice(start, end), selected:index - start,
+      typing:/\b(?:clear notes|ctrl\+g to edit)\b/i.test(footer) ||
+        (permission && cursor === index && column > rows[index].match(marker)[0].length)};
   }
 
   function commandView(kind, before, {rows, cursor, column}) {
@@ -263,27 +308,37 @@ window.AgentCommands = (() => {
     return label.trim();
   }
 
-  function choiceLabel(rows, index, match) {
+  function choiceLabel(rows, index, match, extra) {
     const label = match ? match[1] : rows[index].replace(marker, '').trim();
     let [title, ...detail] = label.split(/\s{2,}/);
-    const column = detail.length ? rows[index].indexOf(detail[0], rows[index].indexOf(label) + title.length) : -1;
+    const indent = match ? match[0].length - label.length : rows[index].indexOf(label);
+    const column = detail.length ? rows[index].indexOf(detail[0], indent + title.length) : -1;
     // Wrapped model names and descriptions occupy separate columns.
-    while (match && /^\s{6,}\S/.test(rows[index + 1]) && !numbered.test(rows[index + 1])) {
+    while (match && rows[index + 1]?.search(/\S/) >= indent &&
+           !numbered.test(rows[index + 1]) && !extra(rows[index + 1])) {
       const line = rows[++index];
-      if (column < 0) title += ' ' + line.trim();
+      if (column < 0) detail.push(line.trim());
       else {
-        title += ' ' + line.slice(0, column).trim();
+        if (line.slice(0, column).trim()) title += ' ' + line.slice(0, column).trim();
         detail.push(line.slice(column).trim());
       }
     }
     return {title:title.trim(), detail:detail.join(' ').trim(), index};
   }
 
-  // A tap moves the highlight. Confirm separately with Enter or a second tap.
-  function renderOptions(body, rows, tabs, send) {
-    const selected = rows.findIndex(s => marker.test(s));
-    const list = selected >= 0 && numbered.test(rows[selected]);
+  // Only explicit slash commands accept a second tap as Enter. Questions
+  // and approvals always require separate confirmation.
+  function renderOptions(body, view, tabs, send) {
+    const {rows, selected = rows.findIndex(s => marker.test(s))} = view;
+    // Claude's final Next row in a checkbox list has no number.
+    const multi = rows.some(s => numbered.test(s) && /\[.\]/.test(s));
+    const extra = s => multi && /^\s*(?:❯\s+)?Next\s*$/.test(s);
+    const list = selected >= 0 && (numbered.test(rows[selected]) || extra(rows[selected]));
     let start = selected, end = selected;
+    if (list) {
+      // Numbered examples in the question itself aren't selectable.
+      start = rows.findLastIndex((s, i) => i <= selected && /^\s*(?:[›❯→]\s+)?1\.\s+/.test(s));
+    }
     if (selected >= 0 && !list) {
       // Unnumbered choices line up with the text after the selection arrow.
       const indent = rows[selected].match(marker)[0].length;
@@ -297,8 +352,8 @@ window.AgentCommands = (() => {
     for (let i = 0; i < rows.length; i++) {
       const line = rows[i];
       if (!line) continue;
-      const match = list && line.match(numbered);
-      if (match || (!list && i >= start && i <= end)) {
+      const match = list && i >= start && line.match(numbered);
+      if (match || extra(line) || (!list && i >= start && i <= end)) {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'command-choice';
@@ -306,7 +361,7 @@ window.AgentCommands = (() => {
         if (i === selected) current = items.length;
         const index = items.length;
         items.push(button);
-        const label = choiceLabel(rows, i, match);
+        const label = choiceLabel(rows, i, match, extra);
         i = label.index;
         button.textContent = label.title;
         if (label.detail && label.title !== label.detail) {
@@ -317,7 +372,7 @@ window.AgentCommands = (() => {
         button.onclick = () => {
           if (current == null) return;
           if (index !== current) send((index < current ? '\x1b[A' : '\x1b[B').repeat(Math.abs(index - current)));
-          else send('\r');
+          else if (view.selected == null) send('\r');
         };
         fragment.append(button);
       } else {
@@ -327,7 +382,7 @@ window.AgentCommands = (() => {
           const mark = document.createElement('mark');
           mark.textContent = tab;
           info.append(line.slice(0, pos), mark, line.slice(pos + tab.length));
-        } else if (line.trim() === '>') continue;
+        } else if (line.trim() === '>' || /^╌{5,}$/.test(line)) continue;
         else info.textContent = line.trim();
         fragment.append(info);
       }
@@ -402,20 +457,49 @@ window.AgentCommands = (() => {
     panel.innerHTML = '<header><code></code><button type="button" aria-label="Close command">' +
       icon('close') + '</button></header><div class="command-options"></div><footer></footer>';
     const body = panel.querySelector('.command-options'), controls = panel.querySelector('footer');
-    let state, scheduled, listener, timeout;
+    let state, scheduled, timeout;
+    const close = panel.querySelector('header button');
+    const isChat = () => t.conversation && activeAgentTerm() === t && t.host.classList.contains('chatting');
+
+    // A question can interrupt someone drafting their next message. Only
+    // lend the composer to the CLI for an explicit notes / custom answer field.
+    function setAnswerMode(enabled) {
+      if (enabled && state.draft == null) {
+        state.draft = field.value;
+        field.value = '';
+      } else if (!enabled && state.draft != null) {
+        field.value = state.draft;
+        state.draft = null;
+      }
+    }
+
     function stop() {
       clearTimeout(scheduled);
       clearTimeout(timeout);
-      listener?.dispose();
-      scheduled = listener = null;
+      scheduled = null;
       panel.hidden = true;
-      if (state) field.placeholder = state.placeholder;
+      if (!state) return;
+      setAnswerMode(false);
+      field.placeholder = state.placeholder;
+      const question = state.question;
       state = null;
+      if (question) {
+        body.replaceChildren();
+        t.updateInput();
+      }
     }
 
     function send(data) {
-      if (!state?.dialog || activeAgentTerm() !== t || !t.host.classList.contains('chatting') ||
+      if (!state?.dialog || !isChat() || t.codexLocked ||
           !t.alive || t.ws !== state.socket || t.ws.readyState !== WebSocket.OPEN) return;
+      // A second client may have answered since the last paint. Don't send
+      // a confirmation to a different question or to the normal prompt.
+      if (state.question && data === keys.Enter) {
+        const live = questionView(t.kind, screen(t));
+        if (!live || live.rows.join('\n').trim() !== state.text) return schedule();
+        if (Date.now() < state.confirmedUntil) return;
+        state.confirmedUntil = Date.now() + 500;
+      }
       t.ws.send(data);
       if (!phoneView.matches) field.focus({preventScroll:true});
     }
@@ -424,58 +508,93 @@ window.AgentCommands = (() => {
       if (state?.dialog) send(keys.Escape);
       else stop();
     }
-    panel.querySelector('header button').onclick = dismiss;
+    close.onclick = dismiss;
     panel.onmousedown = event => { if (event.target.closest('button')) event.preventDefault(); };
-    for (const [key, label] of Object.entries({ArrowLeft:'←', ArrowUp:'↑', ArrowDown:'↓', ArrowRight:'→', Tab:'Tab', Enter:'Enter'})) {
+    for (const [key, label] of Object.entries({ArrowLeft:'←', ArrowUp:'↑', ArrowDown:'↓', ArrowRight:'→', Tab:'Tab', Space:'Space', Enter:'Enter'})) {
       const button = document.createElement('button');
       button.type = 'button';
       button.setAttribute('aria-label', key);
       button.textContent = label;
-      button.onclick = () => send(keys[key]);
+      button.onclick = () => send(key === 'Space' ? ' ' : keys[key]);
       controls.append(button);
+    }
+    const space = controls.querySelector('[aria-label=Space]');
+
+    function open(name, question) {
+      state = {name, question, socket:t.ws, placeholder:field.placeholder};
+      panel.classList.toggle('agent-question', question);
+      panel.querySelector('code').textContent = name;
+      panel.setAttribute('aria-label', question ? name : name + ' options');
+      close.setAttribute('aria-label', question ? 'Escape' : 'Close command');
+      close.title = question ? 'Esc' : 'Close command';
+      t.conversation.thread.append(panel);
     }
 
     function update() {
       scheduled = null;
-      if (!state || !t.host.isConnected || !t.alive || state.socket !== t.ws) return stop();
+      if (!t.host.isConnected || !t.alive || t.codexLocked || t.ws?.readyState !== WebSocket.OPEN ||
+          (state && state.socket !== t.ws)) return stop();
+      if (!isChat()) return;
       const display = screen(t);
-      const view = commandView(t.kind, state.before, display);
-      if (!view) return;
-      if (!view.dialog && state.dialog) return stop();
+      let view;
+      if (state?.before) {
+        view = commandView(t.kind, state.before, display);
+        if (!view) return;
+        if (!view.dialog && state.dialog) return stop();
+      } else {
+        view = questionView(t.kind, display);
+        if (!view) {
+          if (state?.question) stop();
+          return;
+        }
+        if (!state?.question) open(agentNames[t.kind] + ' needs your input', true);
+      }
       const text = view.rows.join('\n').trim();
       const tabs = view.dialog ? view.rows.slice(0, 6).map(s => tabLabel(t, display.rows, s)) : [];
-      const signature = text + '\n' + tabs.join('\n');
+      const signature = text + '\n' + tabs.join('\n') + '\n' + !!view.typing;
       if (!text || signature === state.signature || text === state.name) return;
       clearTimeout(timeout);
+      const opening = !state.dialog;
       state.signature = signature;
+      state.confirmedUntil = 0;
+      state.text = text;
       state.dialog = view.dialog;
       controls.hidden = !view.dialog;
+      space.hidden = !/\bspace (?:to )?toggle\b/i.test(text);
       const search = view.rows.some(s => /^>\s*|type to search/i.test(s));
-      field.placeholder = !view.dialog ? state.placeholder : search ? 'Type to search…' : 'Keyboard input for ' + state.name;
+      setAnswerMode(view.typing);
+      field.placeholder = view.typing ? 'Type your answer…' : !view.dialog || state.question ?
+        state.placeholder : search ? 'Type to search…' : 'Keyboard input for ' + state.name;
       panel.hidden = false;
-      if (view.dialog) renderOptions(body, view.rows, tabs, send);
+      if (state.question && opening) t.updateInput();
+      if (view.dialog) renderOptions(body, view, tabs, send);
       else {
         body.textContent = text;
-        listener?.dispose();
-        listener = null;
+        state.before = null;
       }
+    }
+
+    function schedule() {
+      if (!scheduled && isChat()) scheduled = setTimeout(update, 45);
+    }
+
+    // A selection comment can target a background terminal before the
+    // scheduled screen read. Recheck at the point of submission as well.
+    function awaitingInput() {
+      return !!state?.dialog || !!questionView(t.kind, screen(t));
     }
 
     function start(command) {
       stop();
-      if (!t.host.classList.contains('chatting')) return;
+      if (!isChat()) return;
       const name = command.startsWith('/') ? command.split(' ')[0] : command;
-      state = {name, before:screen(t).rows, socket:t.ws, placeholder:field.placeholder};
-      panel.querySelector('code').textContent = name;
-      panel.setAttribute('aria-label', name + ' options');
-      t.conversation.thread.append(panel);
-      listener = t.term.onWriteParsed(() => {
-        if (!scheduled) scheduled = setTimeout(update, 45);
-      });
+      open(name, false);
+      state.before = screen(t).rows;
       timeout = setTimeout(stop, 10000);
     }
 
     if (t.kind === 'codex') wireCodexLock(t, field, start, stop);
+    t.term.onWriteParsed(schedule);
 
     // Keep the same focused composer on phones as well as desktops. While
     // a dialog is open, its keys go to that PTY and never submit a chat turn.
@@ -488,7 +607,9 @@ window.AgentCommands = (() => {
         return;
       }
       if (!state.dialog) return;
+      if (state.question && state.draft == null && field.value) return;
       let data = keys[event.key];
+      if (!space.hidden && event.key === ' ') data = ' ';
       if (event.key === 'Tab' && event.shiftKey) data = '\x1b[Z';
       if (event.ctrlKey && event.key === 's') data = '\x13';
       if (!data) return;
@@ -498,6 +619,7 @@ window.AgentCommands = (() => {
     }, true);
     field.addEventListener('beforeinput', event => {
       if (!state?.dialog || event.isComposing || !event.cancelable) return;
+      if (state.question && state.draft == null && field.value) return;
       const data = {insertLineBreak:'\r', deleteContentBackward:'\x7f'}[event.inputType];
       if (!data) return;
       event.preventDefault();
@@ -507,13 +629,15 @@ window.AgentCommands = (() => {
     field.addEventListener('input', event => {
       if (!state) return;
       if (!state.dialog) return stop();
+      if (state.question && state.draft == null) return;
       event.stopImmediatePropagation();
       if (event.isComposing) return;
       const text = field.value.replace(/[\x00-\x1f\x7f-\x9f]/g, '');
       field.value = '';
       if (text) send(text.length === 1 ? text : '\x1b[200~' + text + '\x1b[201~');
     }, true);
-    return {start, stop, get active() { return !!state?.dialog; }};
+    return {start, stop, schedule, awaitingInput, get active() { return !!state?.dialog; },
+      get question() { return !!state?.question; }};
   }
 
   return {wire, isCommand, wirePanel};

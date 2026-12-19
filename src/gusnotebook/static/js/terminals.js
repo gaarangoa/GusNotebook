@@ -85,7 +85,7 @@ function syncChatControls() {
   const form = t.host.querySelector('.agent-input');
   if (!form) return;
   const kind = selectedAgentKind(t);
-  form.querySelector('textarea').placeholder = 'Message ' + agentNames[kind] + '…';
+  if (!t.commandPanel?.active) form.querySelector('textarea').placeholder = 'Message ' + agentNames[kind] + '…';
   const note = form.querySelector('.handoff-note');
   note.hidden = !t.nextKind && !t.handoff;
   note.querySelector('span').textContent = note.hidden ? '' : 'Send shares recent messages with ' + agentNames[kind] + '.';
@@ -210,8 +210,8 @@ function renderTermTabs() {
 
 /** The server infers project context from this directory, never the active tab. */
 async function openTerminal(cwd, kind, project = null, resume = null, replaceTerminal = null) {
-  const root = project?.path || cwd || fileState.path;
   const workspace = currentSession;
+  const root = project?.path || cwd || (agentIcons.has(kind) && organizedSessionRoot()) || fileState.path;
   let data;
   try {
     data = await api('/api/terminals' + (isNotebookTab() ? nbq() : ''), {
@@ -470,7 +470,7 @@ async function waitForClaudeInput(t) {
 }
 
 async function continueWithAgent(source, kind) {
-  if (source.commandPanel?.active) throw new Error('Finish the open command first.');
+  if (source.commandPanel?.awaitingInput()) throw new Error('Respond to the open menu first.');
   if (source.id !== activeTerm || source.nextKind !== kind || newChat.disabled) {
     throw new Error('Check the selected agent and try again.');
   }
@@ -532,7 +532,7 @@ async function sendPromptToAgent(text, {terminal = promptAgent(active), cwd = nu
   const prompt = !command && t.handoff ? text + t.handoff : text;
   const clean = prompt.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
   if (t.codexLocked) throw new Error('This Codex conversation is open in another app. Retry or fork it first.');
-  if (t.commandPanel?.active) throw new Error('Finish the open command first.');
+  if (t.commandPanel?.awaitingInput()) throw new Error('Respond to the open menu first.');
   if (command) t.commandPanel?.start(clean);
   else t.commandPanel?.stop();
   // Codex can absorb Return into a burst of keystrokes. Delimit the paste
@@ -699,7 +699,7 @@ async function startAgentChat(kind) {
   rememberAgentKind(kind);
   newChat.disabled = true;
   try {
-    const t = await openTerminal(fileState.path, kind);
+    const t = await openTerminal(null, kind);
     if (t && source) source.nextKind = null;
   } finally {
     newChat.disabled = false;
@@ -757,7 +757,8 @@ function wireTerminalInput(t) {
   field.placeholder = agent ? 'Message ' + agentNames[t.kind] + '…' : 'Type a command';
   const canSend = () => t.alive && t.ws?.readyState === WebSocket.OPEN;
   const updateSubmit = () => {
-    submit.disabled = busy || (!t.nextKind && (!canSend() || claudeStarting(t) || !!t.codexLocked)) ||
+    submit.disabled = busy || !!t.commandPanel?.question ||
+      (!t.nextKind && (!canSend() || claudeStarting(t) || !!t.codexLocked)) ||
       !(agent ? field.value.trim() : field.value);
   };
   t.updateInput = () => {
@@ -769,7 +770,7 @@ function wireTerminalInput(t) {
     t.term.textarea.inputMode = phoneView.matches && !nativeInput ? 'none' : 'text';
     updateSubmit();
     for (const key of form.querySelectorAll('[data-key]')) key.disabled = !connected;
-    const setup = connected && claudeStarting(t);
+    const setup = connected && claudeStarting(t) && !t.commandPanel?.question;
     review.hidden = !setup || !t.setupRequired;
     status.hidden = connected && !setup;
     reconnect.hidden = !t.alive || t.ws?.readyState !== WebSocket.CLOSED;

@@ -296,7 +296,7 @@ def cmd_prompt_context(args):
     if len(context) > 4096:
         context = "Use the selected skills in the GusNotebook Skills panel when relevant.\n"
     # Keep input restrictions independent of the skill size guard.
-    sys.stdout.write(response.get("data_context", "") + context)
+    sys.stdout.write(response.get("data_context", "") + response.get("layout_context", "") + context)
 
 
 def cmd_skill(args):
@@ -308,6 +308,16 @@ def cmd_skill(args):
 
 
 def cmd_data(args):
+    if args.action == "output":
+        if not args.kind and not args.filename:
+            print(json.dumps(call("/api/data/output"), ensure_ascii=False, indent=2))
+        elif not args.filename:
+            raise SystemExit("Specify the output category and a relative filename.")
+        else:
+            result = call("/api/data/output", "POST",
+                          dict(kind=args.kind, filename=args.filename, source=args.source))
+            print(result["path"])
+        return
     if args.action == "allowed":
         page = call("/api/data/allowed?" + urllib.parse.urlencode(dict(offset=args.offset)))
         for row in page["inputs"]:
@@ -329,12 +339,7 @@ def cmd_data(args):
     if args.action == "download":
         if not args.uri.startswith("s3://"):
             raise SystemExit("Use an s3:// location from the catalog.")
-        rows = call("/api/data/sources")["sources"]
-        local = [r for r in rows if r.get("kind") != "s3" and r["writable"]]
-        if not local:
-            raise SystemExit("Add a writable local folder in Data catalog first.")
-        dest = next((r for r in local if r["default"]), local[0])
-        body = dict(path=args.uri, destination=dest["id"], filename=args.filename)
+        body = dict(path=args.uri, filename=args.filename)
         print(call("/api/data/transfer", "POST", body)["absolute"])
         return
     if args.action == "save":
@@ -716,7 +721,12 @@ def main():
                           description="Use absolute paths in registered folders or paths relative to the default.")
     data.set_defaults(fn=cmd_data)
     actions = data.add_subparsers(dest="action", required=True)
-    actions.add_parser("sources", help="list sources and the default save folder")
+    output = actions.add_parser("output", help="show session paths or prepare a new file destination")
+    output.add_argument("kind", nargs="?", help="notebooks, scripts, tests, raw, processed, models, reports, "
+                        "presentations, figures, tables, metrics or standardized")
+    output.add_argument("filename", nargs="?", help="relative filename within the chosen category")
+    output.add_argument("--source", help="mirror a catalog input folder, required for standardized copies")
+    actions.add_parser("sources", help="list sources and the default catalog folder")
     actions.add_parser("allowed", help="show the current document's selected inputs").add_argument("--offset", type=int, default=0)
     actions.add_parser("insert", help="add a data-loading cell without running it").add_argument("path")
     for name in ("list", "search"):
@@ -727,16 +737,16 @@ def main():
         action.add_argument("--offset", type=int, default=0)
         if name == "list":
             action.add_argument("--cursor", help="continue an S3 listing")
-    download = actions.add_parser("download", help="copy an S3 object into the default local folder")
+    download = actions.add_parser("download", help="copy an S3 object into session raw data")
     download.add_argument("uri", help="registered s3://bucket/path")
-    download.add_argument("filename", nargs="?", help="relative output path within the local source")
+    download.add_argument("filename", nargs="?", help="relative output path within session raw data")
     actions.add_parser("info", help="inspect file metadata").add_argument("path")
     registered = actions.add_parser("register", help="record an existing file without copying it")
     registered.add_argument("path")
     registered.add_argument("--note", default="")
-    saved = actions.add_parser("save", help="save a connector result in the default source")
+    saved = actions.add_parser("save", help="save a connector result in session raw data")
     saved.add_argument("retrieval", help="ID from gusnb connector history")
-    saved.add_argument("path", nargs="?", help="relative JSON filename, defaults to incoming/")
+    saved.add_argument("path", nargs="?", help="relative JSON filename within session raw data")
 
     connector = sub.add_parser("connector", help="list MCP servers or propose one for chat review")
     connector.set_defaults(fn=cmd_connector)

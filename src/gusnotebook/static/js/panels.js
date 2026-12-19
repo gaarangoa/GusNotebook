@@ -213,6 +213,11 @@ async function deleteSkill(sid = editingSkill) {
  * tell you a kernel is still burning CPU in a session you can't see.
  */
 let sessionList = [];
+
+function organizedSessionRoot() {
+  const session = sessionList.find(s => s.id === currentSession);
+  return session && session.organization !== 'free' ? session.root : null;
+}
 // Local, unsaved view state while this window visits another workspace. Files
 // remain shared on disk; this cache is only tabs, caret/folds/scroll and dirty
 // editor buffers belonging to this browser window.
@@ -275,6 +280,10 @@ async function loadSessions() {
 
 function renderSessions() {
   const cur = sessionList.find(s => s.current);
+  const artifacts = document.getElementById('catalog-artifacts-path');
+  const path = cur?.artifacts;
+  artifacts.textContent = path?.length > 30 ? '…/' + path.split('/').slice(-2).join('/') : path || 'Session folder';
+  artifacts.title = cur?.artifacts || cur?.root || '';
   document.title = cur?.name || 'GusNotebook';
   document.querySelector('#sessions .strip-head').title = cur ? `Current session: ${cur.name}` : 'Sessions';
   document.getElementById('session-list').innerHTML = sessionList.map(s => {
@@ -372,28 +381,14 @@ async function reloadWorkspace() {
   // An empty session paints nothing on its own — openFile() is what normally
   // repaints, and it never ran.
   if (!tabs.length) { renderTabs(); showActive(); }
-  await browse((cached && cached.root) || info.session_root || null);
+  await browse((cached && cached.root) || info.browser_path || info.session_root || null);
   await bootTerminals();
   if (cached && findTerm(cached.activeTerm)) focusTerm(cached.activeTerm);
 }
 
-async function newSession(ev) {
-  if (ev) ev.stopPropagation();       // the header itself toggles the list
-  const name = await askName('New session', '', 'its own tabs and kernels');
-  if (name === null || !name.trim()) return;
-  stashWorkspace();
-  let created;
-  try {
-    created = await api('/api/sessions', {method: 'POST', body: JSON.stringify(
-      {name: name.trim(), root: fileState.path || undefined, switch: true})});
-  } catch (err) {
-    workspaceViews.delete(currentSession);
-    flash('Cannot create the session: ' + errText(err));
-    return;
-  }
-  setCurrentSession(created.id);
-  await reloadWorkspace();
-  flash(`Session "${name.trim()}" — empty, rooted in ${fileState.path}`);
+function newSession(ev) {
+  ev?.stopPropagation();
+  openSessionInstr(null);
 }
 
 async function deleteSession(sid, ev) {
@@ -421,49 +416,118 @@ async function deleteSession(sid, ev) {
 }
 
 let editingSession = null;
+const sessionField = key => document.getElementById('sinstr-' + key);
+const folderFields = [...sessionField('folders').querySelectorAll('input')];
 
-function openSessionInstr(sid, ev) {
-  ev?.stopPropagation();
-  const session = sessionList.find(s => s.id === sid);
-  if (!session) return;
-  editingSession = session;
-  const name = document.getElementById('sinstr-name');
-  name.value = session.name;
-  document.getElementById('sinstr-text').value = session.instructions || '';
-  document.getElementById('sinstr-save').disabled = false;
-  document.getElementById('sinstr-back').classList.add('on');
-  syncModals();
-  name.focus();
-  name.select();
+function updateSessionLayout() {
+  const mode = sessionField('organization').value;
+  const custom = mode === 'custom';
+  sessionField('folders').hidden = !custom;
+  for (const input of folderFields) input.disabled = !custom;
+  const names = folderFields.map(input => custom ? input.value.trim() : input.dataset.folder);
+  sessionField('help').textContent = mode === 'free'
+    ? 'Keep your current layout. Leave Git settings unchanged.'
+    : 'Create folders as needed and ignore generated files in Git. Existing files stay in place.';
+  const customBase = sessionField('artifacts').value.trim();
+  const outputs = names.slice(1).map(name => name + '/').join('  ·  ');
+  sessionField('preview').textContent = (customBase ? 'In this folder' : 'In the session folder') + ' · ' + outputs;
+  sessionField('preview').title = customBase || sessionField('root').value.trim();
+  sessionField('reuse').hidden = sessionField('writes').value !== 'on';
 }
 
+function openSessionInstr(sid, ev, outputsOnly = false) {
+  ev?.stopPropagation();
+  const session = sid ? sessionList.find(s => s.id === sid) :
+    {name:'', root:fileState.path || '', organization:'standard'};
+  if (!session) return;
+  editingSession = session;
+  sessionField('title').textContent = outputsOnly ? 'Artifacts · ' + session.name : sid ? 'Edit session' : 'New session';
+  sessionField('basics').hidden = outputsOnly;
+  sessionField('name').value = session.name;
+  sessionField('root').value = session.root;
+  sessionField('text').value = session.instructions || '';
+  sessionField('artifacts').value = session.artifacts || '';
+  sessionField('writes').value = session.allow_dataset_writes ? 'on' : 'off';
+  sessionField('organization').value = session.organization || 'free';
+  for (const input of folderFields) input.value = session.folders?.[input.dataset.folder] || input.dataset.folder;
+  sessionField('error').hidden = true;
+  sessionField('save').disabled = false;
+  sessionField('save').textContent = sid ? 'Save' : 'Create session';
+  updateSessionLayout();
+  sessionField('back').classList.add('on');
+  syncModals();
+  const focus = sessionField(outputsOnly ? 'artifacts' : 'name');
+  focus.focus();
+  focus.select();
+}
+
+for (const key of ['root', 'artifacts']) {
+  sessionField(key + '-pick').onclick = async () => {
+    const field = sessionField(key);
+    const path = await openDirPicker(field.value || sessionField('root').value,
+      {mode:'directory', title:key === 'root' ? 'Choose session folder' : 'Choose artifacts directory'});
+    if (path) field.value = path;
+    updateSessionLayout();
+    field.focus();
+  };
+}
+sessionField('form').oninput = updateSessionLayout;
+
 function closeSessionInstr() {
-  document.getElementById('sinstr-back').classList.remove('on');
+  sessionField('back').classList.remove('on');
   editingSession = null;
   syncModals();
 }
 
-document.getElementById('sinstr-form').onsubmit = async event => {
+sessionField('form').onsubmit = async event => {
   event.preventDefault();
   const session = editingSession;
-  const save = document.getElementById('sinstr-save');
+  const save = sessionField('save');
   if (!session || save.disabled) return;
-  const name = document.getElementById('sinstr-name').value.trim();
-  const instructions = document.getElementById('sinstr-text').value.trim();
-  const changes = {};
-  if (name !== session.name) changes.name = name;
-  if (instructions !== session.instructions) changes.instructions = instructions;
-  if (!Object.keys(changes).length) return closeSessionInstr();
-  save.disabled = true;
-  try {
-    await api('/api/sessions/' + encodeURIComponent(session.id), {
-      method: 'POST', body: JSON.stringify(changes),
+  const creating = !session.id;
+  const changes = {
+    artifacts:sessionField('artifacts').value.trim(),
+    allow_dataset_writes:sessionField('writes').value === 'on',
+  };
+  if (!sessionField('basics').hidden) {
+    Object.assign(changes, {
+      name:sessionField('name').value.trim(), root:sessionField('root').value.trim(),
+      instructions:sessionField('text').value.trim(), organization:sessionField('organization').value,
     });
+    if (changes.organization === 'custom') {
+      changes.folders = Object.fromEntries(folderFields.map(input => [input.dataset.folder, input.value.trim()]));
+    }
+  }
+  if (!creating) {
+    for (const key of Object.keys(changes)) {
+      if (JSON.stringify(changes[key]) === JSON.stringify(session[key])) delete changes[key];
+    }
+    if (!Object.keys(changes).length) return closeSessionInstr();
+  }
+  save.disabled = true;
+  const previous = currentSession;
+  if (creating) stashWorkspace();
+  try {
+    const path = creating ? '/api/sessions' : '/api/sessions/' + encodeURIComponent(session.id);
+    const result = await api(path, {method:'POST', body:JSON.stringify(changes)});
     if (editingSession === session) closeSessionInstr();
-    await loadSessions();
+    if (creating) {
+      setCurrentSession(result.id);
+      await reloadWorkspace();
+    } else {
+      if (changes.root) {
+        if (result.id === currentSession) await browse(result.root);
+        else if (workspaceViews.has(result.id)) workspaceViews.get(result.id).root = result.root;
+      }
+      await loadSessions();
+    }
   } catch (err) {
+    if (creating) workspaceViews.delete(previous);
     save.disabled = false;
-    flash('Cannot save session: ' + errText(err));
+    const error = sessionField('error');
+    error.hidden = false;
+    error.textContent = errText(err);
+    error.scrollIntoView({block:'nearest'});
   }
 };
 
@@ -478,7 +542,7 @@ async function boot() {
     const t = await api('/api/tabs');
     open = t.tabs || [];
     primary = t.primary;
-    root = t.session_root;
+    root = t.browser_path || t.session_root;
     savedActive = t.active;
   } catch (err) { /* fall back to the single default notebook below */ }
 

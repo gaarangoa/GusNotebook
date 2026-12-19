@@ -1,7 +1,7 @@
 """Sessions: named groups of tabs, so several projects don't share one page.
 
-A session is a **view**, not a container. It records a name, a root directory for
-the file panel, and which tabs and terminals belong to it. Switching sessions
+A session records a stable project root, output settings, the last Files location
+and which tabs and terminals belong to it. Switching sessions
 changes what the browser shows and where the file panel points — it does not
 close documents or shut kernels down, so a training run in another session keeps
 going and you come back to a live kernel.
@@ -30,7 +30,7 @@ import uuid
 
 from werkzeug.local import LocalProxy
 
-from . import paths
+from . import paths, session_layout
 
 STORE_PATH = LocalProxy(lambda: paths.state("sessions.json"))
 
@@ -52,6 +52,8 @@ class Session:
         self.connector_scope = uuid.uuid4().hex
         self.name = name
         self.root = str(root)
+        self.browser_path = self.root
+        self.layout = session_layout.defaults()
         # Order is the tab order the browser shows, so it's a list, not a set.
         self.tabs = list(tabs or [])
         self.terminals = list(terminals or [])
@@ -74,6 +76,7 @@ class Session:
 
     def to_json(self):
         return {"id": self.id, "name": self.name, "root": self.root,
+                "browser_path": self.browser_path, **self.layout,
                 "tabs": list(self.tabs), "terminals": list(self.terminals),
                 "active": self.active, "instructions": self.instructions,
                 "enabled_skills": list(self.enabled_skills),
@@ -88,6 +91,8 @@ class Session:
                    d.get("instructions") or "",
                    d.get("restrictions") or {}, d.get("enabled_skills"))
         scope = d.get("connector_scope")
+        session.browser_path = d.get("browser_path") or session.root
+        session.layout.update({k: d[k] for k in session_layout.FIELDS if k in d})
         session.document_data = d.get("document_data", {})
         session.inherited_connectors = d.get("inherited_connectors", {})
         if isinstance(scope, str) and len(scope) == 32 and all(c in "0123456789abcdef" for c in scope):
@@ -177,7 +182,7 @@ class SessionStore:
 
     # --- lifecycle ---
 
-    def create(self, name, root, switch=True):
+    def create(self, name, root, switch=True, *, layout=None, instructions=""):
         # self._lock is an RLock, so this is safe to call from ensure_default,
         # which is already holding it.
         with self._lock:
@@ -189,12 +194,51 @@ class SessionStore:
             while sid in self._sessions:
                 sid = f"{base}-{n}"
                 n += 1
-            s = Session(sid, name, root, enabled_skills=self._skill_ids)
+            s = Session(sid, name, root, enabled_skills=self._skill_ids, instructions=instructions)
+            if layout:
+                session_layout.apply_ignore(root, layout)
+                s.layout = layout
+            previous = self._current
             self._sessions[sid] = s
             if switch or self._current is None:
                 self._current = sid
-            self._save()
+            if not self._save():
+                self._current = previous
+                del self._sessions[sid]
+                raise OSError("Could not save session settings.")
             return s
+
+    def configure(self, sid, catalog, changes):
+        """Save a session edit as one operation, without switching the current view."""
+        with self._lock:
+            s = self._sessions.get(sid)
+            if not s:
+                raise ValueError("Unknown session.")
+            name = changes.get("name", s.name)
+            instructions = changes.get("instructions", s.instructions)
+            if not isinstance(name, str) or not name.strip() or not isinstance(instructions, str):
+                raise ValueError("Provide a session title and plain text instructions.")
+            root, layout = s.root, s.layout
+            if changes.keys() & (session_layout.FIELDS | {"root"}):
+                root = session_layout.directory(changes.get("root", root))
+                layout = session_layout.configure(catalog, root, layout, changes)
+                if root != s.root or layout != s.layout or "organization" in changes:
+                    session_layout.apply_ignore(root, layout)
+            previous = s.name, s.instructions, s.root, s.browser_path, s.layout
+            if root != s.root:
+                s.browser_path = root
+            s.name, s.instructions, s.root, s.layout = name.strip(), instructions.strip(), root, layout
+            if not self._save():
+                s.name, s.instructions, s.root, s.browser_path, s.layout = previous
+                raise OSError("Could not save session settings.")
+
+    def set_browser_path(self, sid, path):
+        with self._lock:
+            s = self._sessions.get(sid)
+            if not s:
+                raise ValueError("Unknown session.")
+            s.browser_path = str(path)
+            self._save()
 
     def rename(self, sid, name):
         with self._lock:
@@ -289,14 +333,15 @@ class SessionStore:
             self._save()
             return s
 
-    def set_root(self, sid, root):
+    def move_paths(self, old, new):
+        def moved(path):
+            return new + path[len(old):] if path == old or path.startswith(old + os.sep) else path
         with self._lock:
-            s = self._sessions.get(sid)
-            if s is None:
-                raise ValueError(f"no such session: {sid}")
-            s.root = str(root)
+            for s in self._sessions.values():
+                s.root = moved(s.root)
+                s.browser_path = moved(s.browser_path)
+                s.layout["artifacts"] = moved(s.layout["artifacts"])
             self._save()
-            return s
 
     def set_inherited_connector(self, session, key, grant):
         with self._lock:

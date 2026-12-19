@@ -27,7 +27,7 @@ from werkzeug.local import LocalProxy
 from flask_sock import Sock
 
 from . import bus
-from . import error_help, document_data
+from . import error_help, document_data, session_layout
 from . import environments
 from . import files
 from .document_formats import notebook_format, same_notebook_format
@@ -733,9 +733,7 @@ def relocate_file(source, destination):
                             focus["path"] = after
             if str(NOTEBOOK_PATH) in mapping:
                 runtime().notebook_path = Path(mapping[str(NOTEBOOK_PATH)])
-            for session in store.all():
-                if session.root == old or session.root.startswith(old + os.sep):
-                    store.set_root(session.id, new + session.root[len(old):])
+            store.move_paths(old, new)
         finally:
             for lock in reversed(acquired):
                 lock.release()
@@ -932,12 +930,22 @@ def api_sessions():
 def api_new_session():
     """Create a session and switch to it. Starts empty — no tabs, no kernels."""
     body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return jsonify(error="Expected session settings."), 400
+    if request.headers.get("X-Terminal-Id"):
+        return jsonify(error="Create sessions in the Sessions panel."), 403
     root = body.get("root") or str(WORK_DIR)
     try:
-        root = str(files.normalize(root))
-    except ValueError as e:
+        root = session_layout.directory(root)
+        layout = session_layout.configure(runtime().data_catalog, root,
+                                          dict(session_layout.defaults(), organization="standard"), body)
+        instructions = body.get("instructions", "")
+        if not isinstance(body.get("name", ""), str) or not isinstance(instructions, str):
+            raise ValueError("Use plain text for the title and instructions.")
+        s = store.create(body.get("name"), root, switch=bool(body.get("switch", True)),
+                         layout=layout, instructions=instructions.strip())
+    except (OSError, ValueError) as e:
         return jsonify({"error": str(e)}), 400
-    s = store.create(body.get("name"), root, switch=bool(body.get("switch", True)))
     bus.publish("sessions_changed", session=s.id)
     return jsonify(session_json(s, s.id))
 
@@ -946,6 +954,10 @@ def api_new_session():
 def api_update_session(sid):
     """Switch to a session, rename it, move its root, or set its guardrails."""
     body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return jsonify(error="Expected session settings."), 400
+    if request.headers.get("X-Terminal-Id") and body.keys() & (session_layout.FIELDS | {"root"}):
+        return jsonify(error="Change output settings in the Sessions panel."), 403
     try:
         previous_preferences = agent_preferences(store.get(sid))
         if "skill" in body:
@@ -957,12 +969,10 @@ def api_update_session(sid):
             if change["enabled"]:
                 skills_mod.get(key)  # Only enable an existing, readable skill.
             store.set_skill_enabled(sid, key, change["enabled"])
-        if "name" in body:
-            store.rename(sid, body["name"])
-        if "root" in body:
-            store.set_root(sid, str(files.normalize(body["root"])))
-        if "instructions" in body:
-            store.set_instructions(sid, body["instructions"])
+        if body.keys() & (session_layout.FIELDS | {"name", "root", "instructions"}):
+            store.configure(sid, runtime().data_catalog, body)
+        if "browser_path" in body:
+            store.set_browser_path(sid, session_layout.directory(body["browser_path"]))
         if "restrictions" in body:
             store.set_restrictions(sid, body["restrictions"])
         if "tabs" in body:
@@ -1054,6 +1064,7 @@ def api_tabs():
         "session": cur.id if cur else None,
         "session_name": cur.name if cur else None,
         "session_root": cur.root if cur else str(WORK_DIR),
+        "browser_path": cur.browser_path if cur and Path(cur.browser_path).is_dir() else None,
         "active": cur.active if cur else None,
     })
 
@@ -1684,7 +1695,13 @@ def api_set_prompt():
         record_focused_history("request", context={**context, "prompt": body["prompt"]})
     scopes = skills_mod.SCOPES if getattr(running, "project", None) else skills_mod.AGENT_SCOPES
     data_rule = document_data.turn(session, running, turn, body.get("prompt", ""))
-    return jsonify(status="ok", data_context=data_rule, skill_context=skills_mod.prompt_context(
+    linked = getattr(running, "project", None)
+    layout_rule = ""
+    if not linked or session.layout["organization"] != "free" or session.layout["artifacts"]:
+        layout_rule = session_layout.hint(session)
+        if linked:
+            layout_rule += "Keep linked project access and provenance requirements. Use its required paths where specified.\n"
+    return jsonify(status="ok", data_context=data_rule, layout_context=layout_rule, skill_context=skills_mod.prompt_context(
         session.enabled_skills, scopes=scopes))
 
 
@@ -2712,6 +2729,7 @@ def api_cell_ai(cell_id):
     try:
         session = request_session()
         data_rule = document_data.hint(key, session.document_data.get(key), inline=True)
+        data_rule = session_layout.hint(session) + data_rule
         result = llm.generate(prompt, context=_ai_context(nb, idx), variables=names or None,
                               skill_context=skills_mod.inline_context(session.enabled_skills),
                               **({"data_context": data_rule} if data_rule else {}))

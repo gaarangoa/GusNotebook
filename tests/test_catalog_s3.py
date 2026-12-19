@@ -152,7 +152,7 @@ class CatalogS3Tests(unittest.TestCase):
                        {'id':1, 'result': {'data':[10,20]}})
         event = next(history.recent(self.session))
         self.aws.put_object.return_value = dict(ETag='"etag"', VersionId='v1')
-        saved = self.post('save', retrieval=event['id'], path='raw/study.json')
+        saved = self.post('save', source=key, retrieval=event['id'], path='raw/study.json')
         self.assertEqual(saved.json['absolute'], URI + '/raw/study.json')
         blob = self.aws.put_object.call_args.kwargs['Body'].getvalue()
         self.assertEqual(hashlib.sha256(blob).hexdigest(), event['sha256'])

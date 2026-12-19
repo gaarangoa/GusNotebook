@@ -62,7 +62,7 @@ class CatalogTests(unittest.TestCase):
         self.archive.rename(self.root / 'disconnected')
         restored = DataCatalog(self.state.data_catalog.settings).sources()
         self.assertEqual([s['id'] for s in restored if s['default']], [second])
-        self.assertEqual(self.save(self.retrieve()).status_code, 400)
+        self.assertEqual(self.save(self.retrieve(), source=second).status_code, 400)
         self.assertFalse(self.archive.exists())
         self.assertEqual(list(self.data.iterdir()), [])
         self.manage(action='remove', id=second)
@@ -110,7 +110,7 @@ class CatalogTests(unittest.TestCase):
         for path in ('../archive/sensitive.csv', 'link/sensitive.csv', 'file.csv', str(self.root / 'secret')):
             self.assertEqual(self.client.get('/api/data/info', query_string=dict(path=path)).status_code, 400)
         for path in ('../escape.json', 'link/escape.json', '/escape.json', '.hidden/item.json', 'test.txt'):
-            self.assertEqual(self.save(event, path=path).status_code, 400)
+            self.assertEqual(self.save(event, source=first, path=path).status_code, 400)
         self.assertEqual(self.save(event, source=second).status_code, 400)
         self.assertEqual(list(self.archive.iterdir()), [outside])
         self.assertFalse((self.root / 'escape.json').exists())
@@ -119,21 +119,21 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(self.save(event, source=first, path='restricted/child.json').status_code, 400)
         with patch('os.path.ismount', side_effect=lambda p: Path(p) == self.data):
             self.manage(action='remove', id=first)
-            self.add(self.data)
+            mounted = self.add(self.data)
         with patch('os.path.ismount', return_value=False):
-            self.assertEqual(self.save(event, path='offline/data.json').status_code, 400)
+            self.assertEqual(self.save(event, source=mounted, path='offline/data.json').status_code, 400)
         self.assertFalse((self.data / 'offline').exists())
 
     def test_save_provenance_import_and_session_boundary(self):
-        self.add(self.data)
+        source = self.add(self.data)
         self.assertEqual(self.save(self.retrieve(False)).status_code, 400)
         event = self.retrieve()
-        saved = self.save(event, path='raw/samples.json')
+        saved = self.save(event, source=source, path='raw/samples.json')
         self.assertEqual(saved.status_code, 200, saved.json)
         file = Path(saved.json['absolute'])
         self.assertEqual(file, self.data / 'raw/samples.json')
         self.assertEqual(hashlib.sha256(file.read_bytes()).hexdigest(), event['sha256'])
-        self.assertEqual(self.save(event, path='raw/samples.json').status_code, 400)
+        self.assertEqual(self.save(event, source=source, path='raw/samples.json').status_code, 400)
         info = self.client.get('/api/data/info?path=raw/samples.json').json
         self.assertEqual(info['retrieval']['dataset'], 'demo-study')
         self.assertNotIn('secret', json.dumps(info))

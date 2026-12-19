@@ -142,6 +142,8 @@ window.AgentChat = (() => {
     chat.toggle.setAttribute('aria-label', chat.toggle.title);
     scheduleTerminalFit();
     if (showing) {
+      // A choice may already be waiting in a background tab or the terminal.
+      t.commandPanel?.schedule();
       if (chat.follow) follow(chat);
       refresh(chat);
     }
@@ -413,7 +415,7 @@ window.AgentChat = (() => {
   function preview(chat) {
     const {t, messages, pending} = chat;
     const last = pending.at(-1) || messages.at(-1);
-    if (t.kind === 'pi' || t.codexLocked || !t.alive || chat.interrupted ||
+    if (t.kind === 'pi' || t.codexLocked || t.commandPanel?.question || !t.alive || chat.interrupted ||
         (!chat.working && !pending.length) || last?.role !== 'user') return;
     const buffer = t.term.buffer.active;
     const question = last.text.trim().replace(/\s+/g, ' ').slice(0, 32);
@@ -526,7 +528,10 @@ window.AgentChat = (() => {
     const chat = findTerm(msg.terminal)?.conversation;
     if (!chat) return;
     // Model-backed commands (including skills) continue as normal turns.
-    if (msg.type === 'agent_chat') chat.t.commandPanel?.stop();
+    if (msg.type === 'agent_chat' && !chat.t.commandPanel?.question) {
+      chat.t.commandPanel?.stop();
+      chat.t.commandPanel?.schedule();
+    }
     if (msg.type === 'agent_finished' && !visible(chat)) {
       clearProgress(chat);
       chat.version = null;
