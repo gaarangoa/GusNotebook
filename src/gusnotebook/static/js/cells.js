@@ -970,7 +970,7 @@ function renderVenvMenu(data) {
      </div>`;
 }
 
-// ---------- Directory picker for venv selection ----------
+// ---------- Shared directory and interpreter picker ----------
 let dirPickResolve = null;
 let dirPickSelected = null;
 let dirPickMode = 'environment';
@@ -995,6 +995,9 @@ function require_path_parent(p) {
 
 function openDirPicker(startPath, options = {}) {
   dirPickMode = options.mode || 'environment';
+  const create = document.getElementById('dirpick-new');
+  create.hidden = !options.createFolder;
+  create.onclick = options.createFolder ? () => dirPickNewFolder(options.createFolder) : null;
   document.getElementById('dirpick-back').classList.add('on');
   document.getElementById('dirpick-title').textContent = options.title || 'Select environment';
   const manual = document.getElementById('dirpick-manual');
@@ -1007,9 +1010,35 @@ function openDirPicker(startPath, options = {}) {
   return new Promise(resolve => { dirPickResolve = resolve; });
 }
 
+async function dirPickNewFolder(createFolder) {
+  const directory = dirPickSelected;
+  if (!directory) return;
+  const generation = dirPickGeneration;
+  const button = document.getElementById('dirpick-new');
+  const error = document.getElementById('dirpick-error');
+  error.hidden = true;
+  const name = await askName('New folder', '', 'In ' + directory);
+  if (generation !== dirPickGeneration) return;
+  if (!name?.trim()) return button.focus();
+  button.disabled = document.getElementById('dirpick-ok').disabled = true;
+  try {
+    const result = await createFolder(directory, name.trim());
+    if (generation !== dirPickGeneration) return;
+    await dirPickNav(result.path);
+  } catch (err) {
+    if (generation !== dirPickGeneration) return;
+    error.textContent = errText(err);
+    error.hidden = false;
+    button.disabled = document.getElementById('dirpick-ok').disabled = false;
+    button.focus();
+  }
+}
+
 async function dirPickNav(path) {
   const generation = ++dirPickGeneration;
   dirPickSelected = null;
+  document.getElementById('dirpick-new').disabled = true;
+  document.getElementById('dirpick-error').hidden = true;
   document.getElementById('dirpick-ok').disabled = true;
   document.getElementById('dirpick-sel').textContent = '';
   document.getElementById('dirpick-manual').value = '';
@@ -1066,6 +1095,7 @@ async function dirPickNav(path) {
 
 function dirPickSelect(python, label) {
   dirPickSelected = python;
+  document.getElementById('dirpick-new').disabled = false;
   document.getElementById('dirpick-sel').textContent = 'Selected: ' + label;
   document.getElementById('dirpick-ok').disabled = false;
 }
@@ -1073,10 +1103,10 @@ function dirPickSelect(python, label) {
 function dirPickManual(val) {
   dirPickGeneration++;
   const v = val.trim();
+  document.getElementById('dirpick-error').hidden = true;
+  document.getElementById('dirpick-new').disabled = !v;
   if (v) {
-    dirPickSelected = v;
-    document.getElementById('dirpick-sel').textContent = 'Selected: ' + v;
-    document.getElementById('dirpick-ok').disabled = false;
+    dirPickSelect(v, v);
   } else {
     if (!document.querySelector('.dpick-row.dp-venv.active')) {
       dirPickSelected = null;

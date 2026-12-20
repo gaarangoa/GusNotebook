@@ -564,8 +564,14 @@ def api_new_file():
     body = request.get_json(silent=True) or {}
     kind = body.get("kind", "file")
     try:
-        target = files.new_path(body.get("directory") or str(WORK_DIR),
-                                body.get("name"))
+        directory = body.get("directory") or str(WORK_DIR)
+        artifacts = kind == "dir" and body.get("purpose") == "artifacts"
+        if artifacts:
+            directory = session_layout.directory(body.get("directory"))
+        target = files.new_path(directory, body.get("name"))
+        if artifacts:
+            session_layout.check_destination(runtime().data_catalog, target,
+                                             target if body.get("allow_dataset_writes") is True else None)
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
 

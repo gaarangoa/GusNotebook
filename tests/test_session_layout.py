@@ -125,6 +125,28 @@ class SessionLayoutTests(unittest.TestCase):
         self.client.environ_base.update(HTTP_X_TERMINAL_ID='agent')
         self.assertEqual(self.edit(allow_dataset_writes=True).status_code, 403)
 
+    def test_artifact_folder_creation_and_dataset_permissions(self):
+        self.create()
+        def create_folder(directory, name, writes=False):
+            return self.client.post('/api/files/new', json=dict(
+                directory=str(directory), name=name, kind='dir', purpose='artifacts',
+                allow_dataset_writes=writes))
+
+        self.state.data_catalog.manage(dict(action='add', path=str(self.inputs), writable=False))
+        self.state.data_catalog.manage(dict(action='add', path=str(self.artifacts), writable=True))
+        for parent, name, writes in [(self.inputs, 'Output', True), (self.artifacts, 'Output', False),
+                                     (self.project, '../escape', False), ('relative', 'Output', False)]:
+            with self.subTest(parent=parent):
+                self.assertEqual(create_folder(parent, name, writes).status_code, 400)
+        self.assertFalse((self.base / 'escape').exists())
+        self.assertEqual(list(self.inputs.iterdir()), [])
+        self.assertEqual(list(self.artifacts.iterdir()), [])
+        made = create_folder(self.artifacts, 'Output', True)
+        self.assertEqual(made.status_code, 200, made.json)
+        self.assertTrue((self.artifacts / 'Output').is_dir())
+        self.assertEqual(create_folder(self.artifacts, 'Output', True).status_code, 400)
+        self.assertEqual(self.client.get('/api/data/output').json['artifacts'], '')
+
     def test_dataset_mirroring_and_explicit_reusable_copies(self):
         sample = self.inputs / 'raw/run1/a.csv'
         sample.parent.mkdir(parents=True)

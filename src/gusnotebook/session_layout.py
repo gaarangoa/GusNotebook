@@ -40,7 +40,7 @@ def _local_sources(catalog, path):
     return [s for s in catalog.sources() if s.get("kind") != "s3" and path.is_relative_to(s["path"])]
 
 
-def _check_destination(catalog, path, allowed_base=None):
+def check_destination(catalog, path, allowed_base=None):
     sources = _local_sources(catalog, path)
     if any(allowed_base is None or not allowed_base.is_relative_to(s["path"]) for s in sources):
         raise CatalogError("Keep outputs outside shared datasets, or explicitly select a writable "
@@ -73,14 +73,14 @@ def configure(catalog, root, current, changes):
         raise CatalogError("Choose a writable artifacts folder.")
     allowed = base if layout["artifacts"] and layout["allow_dataset_writes"] else None
     if layout["artifacts"] or layout["organization"] != "free":
-        _check_destination(catalog, base, allowed)
+        check_destination(catalog, base, allowed)
     dirs = destinations(root, layout)
     if layout["organization"] != "free":
-        _check_destination(catalog, Path(root))
+        check_destination(catalog, Path(root))
         if base.is_relative_to(dirs["code"]) or any(dirs["code"].is_relative_to(dirs[k]) for k in FOLDERS[1:]):
             raise CatalogError("Keep generated artifacts separate from the code folder.")
         for k in FOLDERS:
-            _check_destination(catalog, dirs[k], None if k == "code" else allowed)
+            check_destination(catalog, dirs[k], None if k == "code" else allowed)
             if dirs[k].is_symlink() or (dirs[k].exists() and not dirs[k].is_dir()):
                 raise CatalogError(f"Choose another folder for {k}. The destination is a link or a file.")
     return layout
@@ -204,7 +204,7 @@ def output(session, catalog, kind, filename, source=None):
     else:
         raise CatalogError("Unknown output category.")
     path = base / relative
-    _check_destination(catalog, path, allowed)
+    check_destination(catalog, path, allowed)
     with _directory({"path": str(base)}, relative.parent, create=True) as fd:
         try:
             os.stat(relative.name, dir_fd=fd, follow_symlinks=False)

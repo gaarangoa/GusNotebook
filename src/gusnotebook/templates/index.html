@@ -132,9 +132,6 @@
         <button id="catalog-panel-browse" class="strip-new" title="Browse all sources" aria-label="Browse all sources" aria-haspopup="dialog"><span data-icon="search"></span></button>
         <button id="catalog-panel-add" class="strip-new strip-add" title="Add source" aria-label="Add source" aria-haspopup="dialog"><span data-icon="plus"></span> Add</button>
       </div>
-      <button id="catalog-artifacts" class="catalog-directory" type="button" aria-haspopup="dialog" onclick="openSessionInstr(currentSession,event,true)">
-        <span data-icon="folderOpen"></span><span>Artifacts directory<small id="catalog-artifacts-path"></small></span><span data-icon="edit"></span>
-      </button>
       <div class="connector-body" id="catalog-panel-list"></div>
     </section>
 
@@ -754,10 +751,12 @@
   <div class="modal dirpick">
     <div class="mhead">
       <span class="grow" id="dirpick-title">Select environment</span>
+      <button type="button" class="strip-new strip-add" id="dirpick-new" hidden disabled aria-haspopup="dialog"><span data-icon="plus"></span> New folder</button>
       <button class="help-close" onclick="dirPickCancel()"><span data-icon="close"></span></button>
     </div>
     <div class="mbody">
       <div class="dirpick-crumbs" id="dirpick-crumbs"></div>
+      <div class="files-msg err" id="dirpick-error" role="alert" hidden></div>
       <div class="dirpick-list" id="dirpick-list"></div>
       <div class="dirpick-sel" id="dirpick-sel"></div>
     </div>
@@ -1037,6 +1036,7 @@ results = pd.read_csv(<span class="sample-string">"data.csv"</span>)</pre><p>Rea
         <div class="row">
           <input type="text" id="sinstr-artifacts" spellcheck="false" placeholder="Use session folder" autocomplete="off">
           <button type="button" class="btn" id="sinstr-artifacts-pick" aria-label="Choose artifacts directory" title="Choose artifacts directory"><span data-icon="folderOpen"></span></button>
+          <button type="button" class="btn" id="sinstr-artifacts-reset" aria-label="Use session folder" title="Use session folder" hidden><span data-icon="undo"></span></button>
         </div>
         <div class="fhelp" id="sinstr-preview"></div>
       </div>

@@ -137,9 +137,13 @@ Files changes the last location you see without moving the session root.
   and the automatic first session start here.
 - **Custom** lets you rename the four top-level folders.
 
-Set **Data catalog → Artifacts directory** or use the same setting in
-**Edit session**. Select an existing local or mounted folder on the computer
-running the session. Leave it blank to use the session folder. The selected
+In **Sessions**, click the folder icon beside a session to set its
+**Artifacts directory** without switching sessions. You can also set it in
+**Edit session**. Browse to a local or mounted folder on the computer
+running the session. To create a subfolder there, click **New folder**,
+enter a name and click **Create**. The picker opens the new folder immediately.
+Click **Select** and **Save** to use it for artifacts. Leave the field blank
+or click **Use session folder** to save outputs under the session folder. The selected
 folder is the output root, so choose a separate one for each project if you
 want separate outputs. Changing the setting leaves previous files in place.
 

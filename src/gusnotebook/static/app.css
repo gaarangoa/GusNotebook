@@ -121,7 +121,7 @@ body {
 .session-action, .skill-action { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 24px; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--muted); cursor: pointer; }
 .session-action .icon { width: 12px; height: 12px; }
 .session-action:hover, .skill-action:hover { background: var(--hover); color: var(--accent); }
-.session-action.note.set { color: var(--accent); }
+.session-action.set { color: var(--accent); }
 .session-action.x:hover, .skill-action.delete:hover { color: var(--red); }
 .skill-empty, #skill-help, .skill-context { padding: 6px 10px; font-size: var(--ui-size); color: var(--muted); line-height: 1.5; }
 .skill-heading { padding: 8px 10px 3px; color: var(--secondary); font-size: var(--small-size); font-weight: 600; }
@@ -1570,6 +1570,8 @@ button.tb.primary:hover { background: var(--accent-soft); }
 
 /* Directory picker modal */
 .modal.dirpick { width: 520px; max-width: 94vw; }
+#dirpick-new { flex: none; }
+#dirpick-error, .dirpick-sel { overflow-wrap: anywhere; }
 #dirpick-manual {
   flex: 1; font: inherit; font-size: var(--ui-size); font-family: var(--mono);
   padding: 5px 8px; border: 1px solid var(--border); border-radius: 5px;
@@ -2586,12 +2588,12 @@ button:disabled { opacity: .55; cursor: default; }
 .connector-toggle { display: flex; gap: 6px; align-items: center; cursor: pointer; margin-top: 8px; }
 .connector-body .connector-toggle input { width: auto; margin: 0; accent-color: var(--accent); }
 
-/* The session and its entry in Data catalog edit the same output policy. */
+/* Session editor and artifacts shortcut. */
 #sinstr-form .mbody > .field:last-of-type { margin-bottom: 0; }
 .phone-layout #sinstr-form :is(input, textarea, select) { font-size: 16px; }
 #sinstr-form .field .row input { min-width: 0; }
 #sinstr-form .field select, #sinstr-name { font-family: inherit; }
-#sinstr-form .row .btn { display: grid; place-items: center; }
+#sinstr-form .row .btn:not([hidden]) { display: grid; place-items: center; }
 #sinstr-form .row .icon { width: 16px; height: 16px; }
 #sinstr-form .fhelp { overflow-wrap: anywhere; font-size: var(--small-size); }
 #sinstr-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

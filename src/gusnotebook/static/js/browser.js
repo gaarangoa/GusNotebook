@@ -536,8 +536,10 @@ function askDone(ok) {
 }
 
 function askKey(ev) {
-  if (ev.key === 'Enter') { ev.preventDefault(); askDone(true); }
-  else if (ev.key === 'Escape') { ev.preventDefault(); askDone(false); }
+  if (ev.key !== 'Enter' && ev.key !== 'Escape') return;
+  ev.preventDefault();
+  ev.stopPropagation(); // Escape should dismiss only the name prompt above the picker.
+  askDone(ev.key === 'Enter');
 }
 
 /** Create a file or folder in the directory the panel is showing. */

@@ -280,10 +280,6 @@ async function loadSessions() {
 
 function renderSessions() {
   const cur = sessionList.find(s => s.current);
-  const artifacts = document.getElementById('catalog-artifacts-path');
-  const path = cur?.artifacts;
-  artifacts.textContent = path?.length > 30 ? '…/' + path.split('/').slice(-2).join('/') : path || 'Session folder';
-  artifacts.title = cur?.artifacts || cur?.root || '';
   document.title = cur?.name || 'GusNotebook';
   document.querySelector('#sessions .strip-head').title = cur ? `Current session: ${cur.name}` : 'Sessions';
   document.getElementById('session-list').innerHTML = sessionList.map(s => {
@@ -300,6 +296,9 @@ function renderSessions() {
       <span class="nm">${escapeHtml(s.name)}</span>
       <button class="session-action pop" aria-label="Open session in new window" title="Open session in new window"
               onclick="openSessionWindow(this.closest('.session-row').dataset.session, event)">${icon('external')}</button>
+      <button class="session-action artifacts ${s.artifacts ? 'set' : ''}" aria-label="Set artifacts directory" aria-haspopup="dialog"
+              title="Artifacts directory${s.artifacts ? '' : ' · Session folder'}&#10;${escapeAttr(s.artifacts || s.root)}"
+              onclick="openSessionInstr(this.closest('.session-row').dataset.session, event, true)">${icon(s.artifacts ? 'folderOpen' : 'folder')}</button>
       <button class="session-action note ${instructions || restrictions ? 'set' : ''}" aria-label="Edit session"
               title="Edit session${escapeAttr(instructions + restrictions)}"
               onclick="openSessionInstr(this.closest('.session-row').dataset.session, event)">${icon('edit')}</button>
@@ -316,6 +315,7 @@ function sessionContext(event, id) {
   const box = row.getBoundingClientRect();
   showFileCtx(event.clientX || box.left, event.clientY || box.bottom, [
     {label: 'Edit session…', action: () => openSessionInstr(id)},
+    {label: 'Set artifacts directory…', action: () => openSessionInstr(id, null, true)},
     {label: 'Open in new window', action: () => openSessionWindow(id)},
     {label: 'Close session…', action: () => deleteSession(id), danger: true},
   ], 'Session actions');
@@ -429,6 +429,7 @@ function updateSessionLayout() {
     ? 'Keep your current layout. Leave Git settings unchanged.'
     : 'Create folders as needed and ignore generated files in Git. Existing files stay in place.';
   const customBase = sessionField('artifacts').value.trim();
+  sessionField('artifacts-reset').hidden = !customBase;
   const outputs = names.slice(1).map(name => name + '/').join('  ·  ');
   sessionField('preview').textContent = (customBase ? 'In this folder' : 'In the session folder') + ' · ' + outputs;
   sessionField('preview').title = customBase || sessionField('root').value.trim();
@@ -461,17 +462,32 @@ function openSessionInstr(sid, ev, outputsOnly = false) {
   focus.select();
 }
 
+async function createArtifactsFolder(directory, name) {
+  const result = await api('/api/files/new', {method: 'POST', body: JSON.stringify({
+    kind: 'dir', purpose: 'artifacts', directory, name,
+    allow_dataset_writes: sessionField('writes').value === 'on',
+  })});
+  if (fileState.path === directory) refreshFiles();
+  return result;
+}
+
 for (const key of ['root', 'artifacts']) {
   sessionField(key + '-pick').onclick = async () => {
     const field = sessionField(key);
     const path = await openDirPicker(field.value || sessionField('root').value,
-      {mode:'directory', title:key === 'root' ? 'Choose session folder' : 'Choose artifacts directory'});
+      {mode:'directory', title:key === 'root' ? 'Choose session folder' : 'Choose artifacts directory',
+       createFolder:key === 'artifacts' ? createArtifactsFolder : null});
     if (path) field.value = path;
     updateSessionLayout();
     field.focus();
   };
 }
 sessionField('form').oninput = updateSessionLayout;
+sessionField('artifacts-reset').onclick = () => {
+  sessionField('artifacts').value = '';
+  updateSessionLayout();
+  sessionField('artifacts').focus();
+};
 
 function closeSessionInstr() {
   sessionField('back').classList.remove('on');
