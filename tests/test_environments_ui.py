@@ -30,7 +30,7 @@ version = "1.2.3"
 [tool.setuptools]
 py-modules = ["env_fixture"]
 ''')
-    target = work / "analysis env's"
+    target = work / "analysis env's-v1"
 
     with sync_playwright() as playwright:
         browser = launch_browser(playwright)
@@ -40,6 +40,8 @@ py-modules = ["env_fixture"]
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto(url, wait_until="domcontentloaded")
         page.wait_for_function("typeof cells !== 'undefined' && cells.length && activeTab().python")
+        page.evaluate("""() => api('/api/sessions/' + currentSession, {method:'POST',
+            body:JSON.stringify({name:"analysis env's"})})""")
         # Keep the first notebook open: terminals must follow the active second
         # notebook, whose selected environment will differ from the first.
         notebook = str(work / "analysis.ipynb")
@@ -57,13 +59,11 @@ py-modules = ["env_fixture"]
         print("PASS: + menu opens environments and shows installed versions with filtering", flush=True)
 
         page.click("#environment-create-tab")
-        page.fill("#environment-name", target.name)
+        expect(page.locator("#environment-name")).to_have_value(target.name)
+        expect(page.locator("#environment-name")).not_to_be_editable()
         page.fill("#environment-python", sys.executable)
-        # Exercise the folder picker as well as path entry and apostrophes in folder names.
-        page.locator("#environment-create").get_by_text("Browse…", exact=True).click()
-        page.fill("#dirpick-manual", str(work))
-        page.click("#dirpick-ok")
-        expect(page.locator("#environment-location")).to_have_value(str(work))
+        expect(page.locator("#environment-location")).to_have_text(str(work))
+        expect(page.locator("#environment-destination")).to_have_text(str(target))
         page.locator("#environment-create").get_by_text("Add folder…", exact=True).click()
         page.locator("#dirpick-list .dpick-row").filter(has_text=repository.name).click()
         expect(page.locator("#dirpick-sel")).to_have_text("Selected: " + str(repository))
@@ -133,22 +133,21 @@ py-modules = ["env_fixture"]
         print("PASS: new terminal uses the active second notebook's environment and can run uv", flush=True)
 
         page.click("#venv-btn")
+        expect(page.locator(".venv-folder")).to_have_attribute("title", str(work), timeout=30000)
         page.locator("#venv-menu .venv-item").filter(has_text=target.name).get_by_role("button", name="Packages", exact=True).click(timeout=30000)
         page.wait_for_function("environmentState.info && environmentState.info.python === activeTab().python")
         expect(page.locator("#environment-package-info")).to_contain_text(interpreter)
         page.click("#environment-create-tab")
-        page.click("#environment-submit")
-        expect(page.locator("#environment-error")).to_contain_text("already exists")
+        expect(page.locator("#environment-name")).to_have_value("analysis env's-v2")
         assert (target / "pyvenv.cfg").is_file()
 
         # A real uv resolver failure must remove the newly created directory.
-        page.fill("#environment-name", "failed-install")
         page.fill("#environment-requirements", "packaging==0.0.0")
         page.fill("#environment-repositories", "")
         page.click("#environment-submit")
-        page.wait_for_function("environmentState.job && environmentState.job.name === 'failed-install' && environmentState.job.status === 'failed'", timeout=90000)
+        page.wait_for_function("environmentState.job?.status === 'failed'", timeout=90000)
         expect(page.locator("#environment-error")).to_be_visible()
-        assert not (work / "failed-install").exists()
+        assert not (work / "analysis env's-v2").exists() and (target / "pyvenv.cfg").is_file()
         assert source.read_text() == "MESSAGE = 'second edit'\n"
         print("PASS: picker inspection, existing folder protection, and failed uv installation cleanup", flush=True)
         assert not errors, errors

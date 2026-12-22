@@ -29,6 +29,7 @@ Commands act on the first open notebook unless you name one with -n:
     gusnb -n analysis.ipynb add "df.head()"
     gusnb open analysis.ipynb              # open a tab (creates the file)
     gusnb env list                         # saved Python environments
+    gusnb env create --package pandas      # next version for this session
     gusnb env info analysis --filter numpy # check installed packages on demand
     gusnb env use analysis                 # bind a saved environment by name
     gusnb env                              # this notebook's interpreter
@@ -55,6 +56,7 @@ import json
 import os
 import pathlib
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -551,9 +553,23 @@ def cmd_close(args):
 
 def cmd_env(args):
     """Show or set the interpreter this notebook's kernel runs on."""
+    if args.python == "create":
+        if args.name or args.filter or args.restart:
+            raise SystemExit("Use gusnb env create [--python VERSION] [--package PACKAGE]…")
+        job = call("/api/environments", "POST", dict(python=args.interpreter, packages=args.package,
+                                                      description=args.description))
+        while job["status"] in {"creating", "installing", "inspecting"}:
+            time.sleep(.5)
+            job = call("/api/environments/jobs/" + job["id"])
+        if job["status"] != "ready":
+            raise SystemExit(job.get("error") or "Environment creation failed.")
+        print(f"{job['name']} · {job['environment']['python']}")
+        return
+    if args.interpreter or args.package or args.description:
+        raise SystemExit("Use --python, --package and --description with gusnb env create.")
     if args.python == "list":
         data = call("/api/environments/catalog")
-        print("Environments folder:", data["location"])
+        print("Environments folder:", data["location"] or data["session_root"])
         for row in data["environments"]:
             status = "offline" if not row["available"] else "Python " + (row.get("version") or "?")
             if row.get("ipykernel") is False:
@@ -829,10 +845,13 @@ def main():
 
     e = sub.add_parser("env", help="show or set this notebook's Python")
     e.add_argument("python", nargs="?",
-                   help="list, info, use, a virtualenv directory or a Python binary")
+                   help="list, create, info, use, a virtualenv directory or a Python binary")
     e.add_argument("name", nargs="?", help="saved environment name for info or use")
     e.add_argument("--filter", default="", help="filter installed package names for info")
     e.add_argument("--restart", action="store_true", help="allow use to replace a live notebook kernel")
+    e.add_argument("--python", dest="interpreter", help="Python version or interpreter for create")
+    e.add_argument("--package", action="append", default=[], help="requirement for create (repeatable)")
+    e.add_argument("--description", default="", help="catalog description for create")
     e.set_defaults(fn=cmd_env)
 
     t = sub.add_parser("tunnel", help="check or renew this server's hosted tunnel without restarting the workspace")

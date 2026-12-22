@@ -221,7 +221,7 @@ class SessionStore:
             root, layout = s.root, s.layout
             if changes.keys() & (session_layout.FIELDS | {"root"}):
                 root = session_layout.directory(changes.get("root", root))
-                layout = session_layout.configure(catalog, root, layout, changes)
+                layout = session_layout.configure(catalog, root, layout, changes, session_name=name.strip())
                 if root != s.root or layout != s.layout or "organization" in changes:
                     session_layout.apply_ignore(root, layout)
             previous = s.name, s.instructions, s.root, s.browser_path, s.layout

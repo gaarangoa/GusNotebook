@@ -13,7 +13,8 @@ def main():
     url = os.environ['GUSNOTEBOOK_TEST_URL']
     base = Path(os.environ['GUSNOTEBOOK_TEST_ROOT']).resolve()
     root = base / 'Experiment'
-    artifacts = base / 'Outputs'
+    parent = base / 'Outputs'
+    artifacts = parent / 'Experiment'
     root.mkdir()
     with sync_playwright() as pw:
         browser = launch_browser(pw)
@@ -56,19 +57,22 @@ def main():
         expect(page.locator('#dirpick-error')).to_contain_text('already exists')
         expect(page.locator('#dirpick-sel')).to_have_text('Selected: ' + str(base))
         page.click('#dirpick-new')
-        page.fill('#ask-input', artifacts.name)
+        page.fill('#ask-input', parent.name)
         page.press('#ask-input', 'Enter')
-        expect(page.locator('#dirpick-sel')).to_have_text('Selected: ' + str(artifacts))
-        assert artifacts.is_dir()
+        expect(page.locator('#dirpick-sel')).to_have_text('Selected: ' + str(parent))
+        assert parent.is_dir()
         assert page.evaluate('fileState.path') == str(root)
         assert not page.evaluate("api('/api/data/output')")['artifacts']
         page.locator('.modal.dirpick').screenshot(path='/tmp/GusNotebook-artifacts-new-folder.png')
         page.click('#dirpick-ok')
-        expect(page.locator('#sinstr-artifacts')).to_have_value(str(artifacts))
+        expect(page.locator('#sinstr-artifacts')).to_have_value(str(parent))
+        expect(page.locator('#sinstr-preview')).to_contain_text(str(artifacts))
+        assert not artifacts.exists()
         expect(page.locator('#sinstr-writes')).to_have_value('off')
         page.locator('#sinstr-form').screenshot(path='/tmp/GusNotebook-artifacts.png')
         page.click('#sinstr-save')
         expect(shortcut).to_have_attribute('title', 'Artifacts directory\n' + str(artifacts))
+        assert artifacts.is_dir() and not (artifacts / 'Experiment').exists()
         page.locator('#sessions').screenshot(path='/tmp/GusNotebook-session-artifacts.png')
         with page.expect_response(lambda r: r.url.endswith('/api/sessions/' + sid) and
                                   'browser_path' in (r.request.post_data or '')) as saved:

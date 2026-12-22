@@ -593,6 +593,9 @@ button.tb.primary:hover { background: var(--accent-soft); }
   gap: 7px;
 }
 .venv-item:hover { background: var(--surface); }
+.venv-folder { align-items: center; }
+.venv-folder svg { flex: none; width: 16px; height: 16px; }
+.venv-folder .vo { white-space: nowrap; direction: rtl; }
 .venv-item.current { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .venv-item.off { color: var(--muted); }
 .venv-item .vl { flex: 0 0 auto; font-weight: 600; }
@@ -1844,6 +1847,8 @@ button.tb.primary:hover { background: var(--accent-soft); }
 .environment-modal .field .row > select { min-width: 0; flex: 1; }
 .environment-modal .field .row > button { flex: 0 0 auto; align-self: flex-start; }
 .environment-modal textarea { font-family: var(--mono); }
+#environment-destination { display: block; overflow-wrap: anywhere; color: var(--muted); font: var(--ui-size)/1.5 var(--mono); }
+#environment-leaf { color: var(--text); }
 .environment-error { margin-bottom: 12px; padding: 10px; background: var(--error-bg); color: var(--red); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .environment-package-info { color: var(--muted); font-size: var(--ui-size); white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 12px; }
 #environment-package-count { font-size: var(--ui-size); color: var(--muted); margin: 8px 0; }
@@ -1917,6 +1922,9 @@ button:disabled { opacity: .55; cursor: default; }
 .tab .tx { width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; padding: 4px; }
 .tab .icon { width: 12px; height: 12px; }
 .new-menu, .venv-menu, .file-ctx { border-radius: 9px; box-shadow: var(--shadow); max-width: calc(100vw - 16px); max-height: calc(100dvh - 90px); overflow: auto; }
+.venv-menu { max-width: min(460px, 100vw - 16px); }
+.venv-item .vl { flex-shrink: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.venv-folder .vl { flex-shrink: 0; }
 .new-menu { width: 330px; }
 .new-item { font-size: var(--ui-size); padding: 10px 12px; gap: 10px; }
 .new-item .ni { flex-basis: 18px; }

@@ -39,7 +39,8 @@ class Runtime:
         self.settings_memory = {}
         self.history = History(paths.state("history"))
         self.environments = EnvironmentManager(paths.state("environments.json"), publish=self.bus.publish)
-        self.projects = ProjectManager(paths.state("projects"), publish=self.bus.publish)
+        self.projects = ProjectManager(paths.state("projects"), publish=self.bus.publish,
+                                       environments=self.environments)
         self.agent_sessions = AgentSessions(paths.state("agent-sessions.json"))
         self.connectors = Connectors(paths.state("connectors.json"), self.bus.publish, self.store)
         self.connectors.relay.terminal_for = self.terms.get

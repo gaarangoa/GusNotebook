@@ -26,27 +26,32 @@ def main():
         page.goto(url, wait_until="domcontentloaded")
         page.wait_for_function("booted && activeTab()?.python")
         notebook, sid = page.evaluate("[active,currentSession]")
+        page.evaluate("""() => api('/api/sessions/' + currentSession, {method:'POST',
+            body:JSON.stringify({name:'Analysis'})})""")
         def cli(*args, stdin=None):
             return subprocess.check_output([sys.executable, "-m", "gusnotebook.cli", "-n", notebook, *args],
                 input=stdin, env=dict(os.environ, NB_SESSION=sid, NB_TERMINAL=""), text=True)
         page.click("#sidebar-environments")
         expect(page.locator("#environment-list")).to_contain_text("No environments yet")
         page.click("#environment-directory")
-        expect(page.locator("#environment-home")).to_have_value(str(root / "state/environments"))
+        expect(page.locator("#environment-home")).to_have_value("")
         page.click("#environment-home-browse")
         page.fill("#dirpick-manual", str(home))
         page.click("#dirpick-ok")
         page.click("#environment-save")
         expect(page.locator("#environment-root")).to_have_attribute("title", str(home))
         page.click("#environment-add")
-        expect(page.locator("#environment-location")).to_have_value(str(home))
-        page.fill("#environment-name", "Analysis")
+        expect(page.locator("#environment-location")).to_have_text(str(home))
+        expect(page.locator("#environment-name")).to_have_value("Analysis-v1")
+        expect(page.locator("#environment-destination")).to_have_text(str(home / "Analysis-v1"))
         page.fill("#environment-description", "Time series and charts")
         page.fill("#environment-requirements", "packaging")
         page.click("#environment-submit")
         page.wait_for_function("environmentState.job?.status === 'ready'", timeout=90000)
         python = page.evaluate("environmentState.info.python")
-        assert Path(python).parent.parent == home / "Analysis"
+        assert Path(python).parent.parent == home / "Analysis-v1"
+        page.click("#environment-create-tab")
+        expect(page.locator("#environment-name")).to_have_value("Analysis-v2")
         page.keyboard.press("Escape")
         expect(page.locator("#environment-list")).to_contain_text("Time series and charts")
         page.click("#environment-add")
@@ -56,10 +61,13 @@ def main():
         page.fill("#environment-note", "Inspect tables and documents")
         page.click("#environment-save")
         expect(page.locator("#environment-list")).to_contain_text("Notebook tools")
-        page.get_by_role("button", name="Edit Analysis").click()
+        page.get_by_role("button", name="Edit Analysis-v1").click()
         page.fill("#environment-alias", "Time series")
         page.click("#environment-save")
         expect(page.locator("#environment-list")).to_contain_text("Time series")
+        created = cli("env", "create", "--package", "packaging", "--python", sys.executable)
+        assert str(home / "Analysis-v2/bin/python") in created, created
+        assert Path(python).is_file() and not (root / "work/Analysis-v2").exists()
         assert "Time series" in cli("env", "list")
         info = cli("env", "info", "time series", "--filter", "packaging")
         assert "packaging " in info and python in info
@@ -74,6 +82,21 @@ def main():
         expect(page.locator("#environment-package-info")).to_contain_text(python)
         expect(page.locator("#environment-package-rows")).to_contain_text("ipykernel")
         page.keyboard.press("Escape")
+        # Even a forgotten interpreter can be selected directly from the folder.
+        page.get_by_role("button", name="Edit Analysis-v2").click()
+        page.click("#environment-remove")
+        page.click("#ask-ok")
+        expect(page.locator("#environment-list")).not_to_contain_text("Analysis-v2")
+        page.click("#venv-btn")
+        folder = page.locator("#venv-menu .venv-folder")
+        expect(folder).to_have_attribute("title", str(home), timeout=30000)
+        folder.click()
+        expect(page.locator("#dirpick-list .dp-venv")).to_have_count(2)
+        page.locator("#dirpick-list .dp-venv").filter(has_text="Analysis-v2").click()
+        page.click("#dirpick-ok")
+        expect(page.locator("#venv-name")).to_have_text("Analysis-v2", timeout=30000)
+        bound = json.loads(Path(notebook).read_text())["metadata"]["kernelspec"]["notebook_python"]
+        assert Path(bound).parent.parent == home / "Analysis-v2"
         new = page.evaluate("""async root => (await api('/api/sessions', {method:'POST',
             body:JSON.stringify({name:'Second', root, organization:'free', switch:false})})).id""", str(root))
         page.evaluate("id => switchSession(id)", new)

@@ -139,7 +139,7 @@ class Notebook:
         nb = nbformat.v4.new_notebook()
         nb.cells = [nbformat.v4.new_code_cell("")]
         nb.metadata.setdefault("kernelspec", {
-            "display_name": "Python (.venv)",
+            "display_name": "Python 3",
             "language": "python",
             "name": "python3",
         })

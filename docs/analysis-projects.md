@@ -65,7 +65,7 @@ data/
   processed/              # derived datasets and cohorts
   README.md               # data descriptions and producing code links
   lineage.json            # portable machine-readable data catalog
-  environment/.venv/      # uv environment
+  environment/runtime.json # interpreter and lock metadata
 results/
   reports/                # HTML reports and slides
   outputs/                # figures, tables and other generated outputs
@@ -78,10 +78,12 @@ keep their paths so their open notebooks and kernels continue working; agent
 context supplies the actual paths, including older top-level `notebooks/` and
 dependency files when describing what to commit.
 
-uv must be installed where GusNotebook runs. The agent prepares
-`data/environment/.venv` and selects it as the notebook kernel. Dependency
-files live in `code/`, so Git versions them with the analysis. Through a tunnel,
-execution and files remain on the remote computer.
+Install uv where GusNotebook runs. Each `gusnb project prepare` creates the next
+version of the session environment in the configured **Environments folder**,
+or in the session root if the setting is blank. It registers the interpreter
+and updates the project's notebook metadata. Dependency files live in `code/`
+so Git versions them with the analysis. Through a tunnel, execution and files
+remain on the remote computer.
 
 ## Git and GitHub
 
@@ -136,11 +138,12 @@ leaves existing files in place.
 
 `gusnb project context` lists notebooks directly inside the project's notebook
 folder, showing a count for long lists. Open any of these notebooks in **Files**.
-`context.notebook` remains the default. Name the chosen target explicitly.
+`context.notebook` remains the default. Use the version shown by `gusnb env list`
+for the chosen notebook. This example uses a session named `Study A`.
 
 ```bash
 gusnb open /path/to/project/code/notebooks/survival_analysis.ipynb
-gusnb -n /path/to/project/code/notebooks/survival_analysis.ipynb env /path/to/project/data/environment/.venv/bin/python
+gusnb -n /path/to/project/code/notebooks/survival_analysis.ipynb env use "Study A-v1"
 gusnb -n /path/to/project/code/notebooks/survival_analysis.ipynb add - < analysis_cell.py
 ```
 

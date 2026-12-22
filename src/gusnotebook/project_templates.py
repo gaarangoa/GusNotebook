@@ -152,5 +152,6 @@ def notebook(analysis_id, parameters, sources, code, result=None, run_id=None, r
     nb.metadata["kernelspec"] = {"name": "python3", "display_name": "Python 3", "language": "python"}
     if python:
         nb.metadata["kernelspec"]["notebook_python"] = python
+        nb.metadata["kernelspec"]["display_name"] = Path(python).parent.parent.name
     nb.metadata["gusproject"]["report"] = os.path.relpath(layout["reports"] + "/deck.html", layout["notebooks"])
     return nbformat.writes(nb)

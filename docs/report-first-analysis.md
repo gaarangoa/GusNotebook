@@ -14,10 +14,11 @@ workflow applies. Changing browser tabs does not change the terminal's context.
 A terminal can also select a project with `gusnb project create/open`.
 Approved input files are referenced at their original paths, without dataset copies.
 
-Projects use three folders: `code/`, `data/`, and `results/`. Python sources,
-notebooks, tests and uv dependency definitions live under `code/`; environments
-live under `data/environment/`; derived datasets live under `data/processed/`;
-reports and presentation outputs live under `results/`. The project's **Data**
+Projects use three folders. Python sources, notebooks, tests and uv dependency
+definitions live under `code/`. Derived datasets live under `data/processed/`
+and reports and presentation outputs live under `results/`. New environments
+go to the configured **Environments folder** or, when unset, the session root.
+The project keeps interpreter metadata in `data/environment/`. The project's **Data**
 button opens `data/README.md`, linking recorded datasets to their inputs,
 transformations and producing code. `data/lineage.json` and project activity
 history retain machine-readable records without copying data.

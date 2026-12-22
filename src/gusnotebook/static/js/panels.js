@@ -419,6 +419,16 @@ let editingSession = null;
 const sessionField = key => document.getElementById('sinstr-' + key);
 const folderFields = [...sessionField('folders').querySelectorAll('input')];
 
+function artifactFolderPreview(selected) {
+  if (!selected) return sessionField('root').value.trim();
+  if (selected === editingSession?.artifacts) return selected;
+  const base = selected.replace(/\/+$/, '');
+  const title = sessionField('name').value.trim().normalize()
+    .replace(/[/:\\\p{C}]/gu, '-').replace(/^[ .-]+|[ .-]+$/g, '') || 'Session';
+  return base.split('/').pop().normalize().toLowerCase() === title.toLowerCase()
+    ? base : base + '/' + title;
+}
+
 function updateSessionLayout() {
   const mode = sessionField('organization').value;
   const custom = mode === 'custom';
@@ -431,8 +441,9 @@ function updateSessionLayout() {
   const customBase = sessionField('artifacts').value.trim();
   sessionField('artifacts-reset').hidden = !customBase;
   const outputs = names.slice(1).map(name => name + '/').join('  ·  ');
-  sessionField('preview').textContent = (customBase ? 'In this folder' : 'In the session folder') + ' · ' + outputs;
-  sessionField('preview').title = customBase || sessionField('root').value.trim();
+  const destination = artifactFolderPreview(customBase);
+  sessionField('preview').textContent = (customBase ? destination : 'In the session folder') + ' · ' + outputs;
+  sessionField('preview').title = destination;
   sessionField('reuse').hidden = sessionField('writes').value !== 'on';
 }
 

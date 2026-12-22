@@ -1,6 +1,7 @@
 """Host-local catalog of named Python environments and uv installation jobs."""
 
 import codecs
+from itertools import chain
 import json
 import os
 from pathlib import Path
@@ -10,9 +11,10 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import uuid
 
-from . import files, venvs
+from . import session_layout, venvs
 from .persistence import atomic_write
 
 
@@ -128,18 +130,19 @@ class EnvironmentManager:
     def __init__(self, registry_path, uv=None, publish=None):
         self.registry_path = Path(registry_path)
         self.location_path = self.registry_path.with_name("environment-location.json")
-        self.default_location = self.registry_path.parent.resolve() / "environments"
-        self.location = self.default_location
+        self.location = None  # An unset preference follows the requesting session.
         self.publish = publish
         self.uv = uv or uv_binary()
         self._lock = threading.RLock()
         self._closed = False
         self.jobs = {}
+        self._reservations = {}
         self._registered = []
         self._load_error = None
         try:
             if self.location_path.exists():
-                self.location = _folder(json.loads(self.location_path.read_text()))
+                saved = json.loads(self.location_path.read_text())
+                self.location = None if saved == "" else _folder(saved)
             rows = json.loads(self.registry_path.read_text()) if self.registry_path.exists() else []
             if not isinstance(rows, list):
                 raise ValueError()
@@ -177,15 +180,14 @@ class EnvironmentManager:
     def catalog(self):
         with self._lock:
             self._check()
-            return dict(location=str(self.location), default_location=str(self.default_location),
+            return dict(location=str(self.location or ""),
                         environments=[dict(row, available=self._online(row)) for row in self._registered])
 
     def hint(self):
         # Sent on each agent turn. Keep package inventories and paths on demand.
-        if not self._registered:
-            return ""
-        return ("Named Python environments: `gusnb env list`, `gusnb env info NAME`. "
-                "Reuse a suitable one with `gusnb -n NOTEBOOK env use NAME`. Ask before restarting a live kernel.\n")
+        return ("Use `gusnb env list`, `gusnb env info NAME`, `gusnb -n NOTEBOOK env use NAME`. "
+                "Ask before restarting. Create Python envs only via `gusnb env create [--package PKG]` "
+                "or `gusnb project prepare`. Avoid local .venv.\n")
 
     def lookup(self, name):
         key = _label(name).casefold()
@@ -202,8 +204,7 @@ class EnvironmentManager:
         self._check()
         if any(row["id"] != exclude and row["label"].casefold() == label.casefold()
                for row in self._registered) or any(
-                job["name"].casefold() == label.casefold() and job["status"] in {"creating", "installing", "inspecting"}
-                for job in self.jobs.values()):
+                path.name.casefold() == label.casefold() for path in self._reservations):
             raise ValueError("An environment with this name already exists. Choose another name.")
 
     def _save(self, rows):
@@ -217,12 +218,12 @@ class EnvironmentManager:
     def manage(self, body):
         action = body.get("action")
         if action == "location":
-            path = self.default_location if body.get("location") == "" else _folder(body.get("location"))
-            if path != self.default_location and (not path.is_dir() or not os.access(path, os.W_OK | os.X_OK)):
+            path = None if body.get("location") == "" else _folder(body.get("location"))
+            if path and (not path.is_dir() or not os.access(path, os.W_OK | os.X_OK)):
                 raise ValueError("Choose an existing writable folder on this computer.")
             with self._lock:
                 self._check()
-                atomic_write(self.location_path, json.dumps(str(path)), mode=0o600)
+                atomic_write(self.location_path, json.dumps(str(path or "")), mode=0o600)
                 self.location = path
         elif action in ("add", "edit", "remove"):
             key = body.get("id") if action != "add" else None
@@ -258,15 +259,76 @@ class EnvironmentManager:
         self._changed()
         return self.catalog()
 
+    def _next_path(self, title, root):
+        self._check()
+        parent = self.location or _folder(str(root))
+        if not parent.is_dir() or not os.access(parent, os.W_OK | os.X_OK):
+            raise ValueError(f"Environment folder is unavailable or not writable: {parent}")
+        # Leave room in the catalog label and the filename for the version.
+        stem = session_layout.folder_name(title)[:100].encode()[:220].decode(errors="ignore").rstrip(" .-")
+        prefix = stem.casefold() + "-v"
+        # Include forgotten directories, renamed/offline records and concurrent
+        # jobs. Never fill a gap between versions.
+        names = [p.name for p in self._reservations]
+        for row in self._registered:
+            names.extend((row["label"], Path(row["prefix"]).name))
+        highest = 0
+        with os.scandir(parent) as entries:
+            for name in chain(names, (entry.name for entry in entries)):
+                key = unicodedata.normalize("NFC", name).casefold()
+                if key.startswith(prefix) and key[len(prefix):].isdecimal():
+                    highest = max(highest, int(key[len(prefix):]))
+        return parent / _label(f"{stem}-v{highest + 1}")
+
+    def destination(self, session):
+        with self._lock:
+            try:
+                target = self._next_path(session.name, session.root)
+                return dict(location=str(target.parent), suggested_name=target.name)
+            except (OSError, ValueError) as exc:
+                # A disconnected drive should not prevent using other interpreters.
+                return dict(location=str(self.location or session.root), suggested_name="", location_error=str(exc))
+
+    def reserve(self, title, root):
+        """Reserve one version for a regular install or a linked project."""
+        with self._lock:
+            if self._closed:
+                raise ValueError("GusNotebook is shutting down")
+            for _ in range(10):
+                target = self._next_path(title, root)
+                try:
+                    target.mkdir(mode=0o700)
+                except FileExistsError:  # Another creator won the race.
+                    continue
+                self._reservations[target] = target.stat()
+                return target
+            raise ValueError("Could not reserve a new environment version. Check the folder and retry.")
+
+    def discard(self, target):
+        with self._lock:
+            original = self._reservations.pop(target, None)
+        try:
+            if original and os.path.samestat(original, target.lstat()):
+                shutil.rmtree(target)
+        except FileNotFoundError:
+            pass
+
+    def register_created(self, target, info, description=""):
+        with self._lock:
+            if not os.path.samestat(self._reservations[target], target.lstat()):
+                raise ValueError("The environment folder changed during creation.")
+            entry = dict(id=uuid.uuid4().hex, label=target.name, prefix=str(target),
+                         description=description, python=info["python"], version=info["version"],
+                         ipykernel=info["ipykernel"])
+            if any(venvs.identity(r) == venvs.identity(entry) for r in self._registered):
+                raise ValueError("This interpreter is already in the catalog.")
+            self._save([*self._registered, entry])
+            del self._reservations[target]
+
     def create(self, body, session):
         if not self.uv:
             raise ValueError("uv is not installed on this machine. Install uv and restart GusNotebook.")
-        name = _label(body.get("name"))
         note = _description(body.get("description", ""))
-        parent = _folder(body.get("location", str(self.location)))
-        if parent == self.default_location:
-            parent.mkdir(mode=0o700, exist_ok=True)
-        target = files.new_path(parent, name)
         requirements = _lines(body.get("packages", ""), "Packages")
         repositories = []
         for raw in _lines(body.get("repositories", ""), "Local repository paths"):
@@ -283,17 +345,12 @@ class EnvironmentManager:
         if not isinstance(editable, bool):
             raise ValueError("Editable must be true or false")
         with self._lock:
-            if self._closed:
-                raise ValueError("GusNotebook is shutting down")
             if sum(job["status"] in {"creating", "installing", "inspecting"} for job in self.jobs.values()) >= 2:
                 raise ValueError("Two environments are already being created; wait for one to finish")
-            self._check_name(name)
-            if any(Path(row["prefix"]) == target for row in self._registered):
-                raise ValueError("The catalog already references this destination.")
-            # Reserve a new directory atomically. Never let uv replace an existing venv.
-            target.mkdir()
-            identity = (target.stat().st_dev, target.stat().st_ino)
-            job = {"id": uuid.uuid4().hex, "session": session, "name": target.name,
+            # Older clients submit per-job paths and names. Only the saved
+            # preference and server-side session may choose the destination.
+            target = self.reserve(session.name, session.root)
+            job = {"id": uuid.uuid4().hex, "session": session.id, "name": target.name,
                    "path": str(target), "description": note, "status": "creating", "log": "", "error": None,
                    "created": time.time(), "environment": None,
                    "_cancel": threading.Event(), "_process": None}
@@ -302,14 +359,14 @@ class EnvironmentManager:
                 if self.jobs[key]["status"] in {"ready", "failed", "cancelled"}:
                     self.jobs.pop(key)
             thread = threading.Thread(target=self._create, args=(job, python, requirements,
-                                      repositories, editable, identity), daemon=True,
+                                      repositories, editable), daemon=True,
                                       name="gusnb-env-" + job["id"][:8])
             job["_thread"] = thread
             try:
                 thread.start()
             except RuntimeError:
                 self.jobs.pop(job["id"])
-                target.rmdir()
+                self.discard(target)
                 raise
             return self._view(job)
 
@@ -355,7 +412,7 @@ class EnvironmentManager:
 
     def _run(self, job, command, log=True):
         environment = dict(os.environ)
-        for key in ("UV_SYSTEM_PYTHON", "UV_TARGET", "UV_PREFIX", "UV_VENV_CLEAR",
+        for key in ("UV_SYSTEM_PYTHON", "UV_TARGET", "UV_PREFIX", "UV_VENV_CLEAR", "UV_PROJECT_ENVIRONMENT",
                     "UV_VENV_ALLOW_EXISTING", "PYTHONPATH", "PYTHONHOME"):
             environment.pop(key, None)
         with self._lock:
@@ -401,7 +458,7 @@ class EnvironmentManager:
             process.wait()
             self._update(job, _process=None)
 
-    def _create(self, job, python, requirements, repositories, editable, identity):
+    def _create(self, job, python, requirements, repositories, editable):
         target = Path(job["path"])
         uv = [self.uv, "--no-config", "--color", "never", "--no-progress"]
         try:
@@ -420,19 +477,12 @@ class EnvironmentManager:
             with self._lock:
                 if job["_cancel"].is_set():
                     raise RuntimeError("Environment creation cancelled")
-                entry = {key: result[key] for key in ("prefix", "python", "version", "label", "ipykernel")}
-                entry.update(id=uuid.uuid4().hex, description=job["description"])
-                if any(venvs.identity(r) == venvs.identity(entry) for r in self._registered):
-                    raise ValueError("This interpreter is already in the catalog.")
-                self._save([*self._registered, entry])
+                self.register_created(target, result, job["description"])
                 job.update(status="ready", environment=result)
         except Exception as exc:
             error = str(exc)
             try:
-                if not target.is_symlink() and (target.stat().st_dev, target.stat().st_ino) == identity:
-                    shutil.rmtree(target)
-            except FileNotFoundError:
-                pass
+                self.discard(target)
             except OSError as cleanup:
                 error += f"\nCould not remove incomplete environment {target}: {cleanup}"
             self._update(job, status="cancelled" if job["_cancel"].is_set() else "failed", error=error)

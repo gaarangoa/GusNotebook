@@ -11,13 +11,15 @@ from gusnotebook.app import create_app, close_app
 from gusnotebook.project_files import ProjectError, read_file
 from gusnotebook.projects import ProjectManager, compare_results, validate_result
 from gusnotebook.project_templates import PCA_CODE
+from gusnotebook.sessions import Session
 
 
 class FixtureRunner:
-    def prepare(self, directory, specification, lock, cancel):
-        return {"runner": "uv", "path": str(directory / "data/environment/.venv"), "python": str(directory / "data/environment/.venv/bin/python")}, b"fixture-lock"
+    def prepare(self, directory, specification, lock, cancel, *, venv):
+        return {"runner": "uv", "path": str(venv), "python": str(venv / "bin/python"),
+                "python_version": "Python 3.12.0"}, b"fixture-lock"
 
-    def execute(self, image, snapshot, sources, cancel):
+    def execute(self, image, snapshot, sources, cancel, *, verify_package=False):
         request = json.loads(read_file(Path(snapshot) / "request.json"))
         if request["parameters"].get("fail"):
             raise ProjectError("deliberate fixture failure")
@@ -309,6 +311,30 @@ class ProjectTests(unittest.TestCase):
         original = json.loads(self.manager.artifact(self.pid, run, "notebook.ipynb"))
         self.assertEqual(original["metadata"]["gusproject"]["run_id"], run)
 
+    def test_prepare_versions_use_session_or_configured_home_and_preserve_prior_runs(self):
+        session = Session("study", "My Study", self.root)
+        self.manager.prepare(self.pid, session)
+        first = self.finish()["environment"]
+        self.assertEqual(Path(first["path"]), self.root / "My Study-v1")
+        home = self.root / "Catalog"
+        home.mkdir()
+        self.manager.environments.manage(dict(action="location", location=str(home)))
+        with patch.object(self.manager.runner, "prepare", side_effect=ProjectError("failed sync")):
+            self.manager.prepare(self.pid, session)
+            failed = self.finish()
+        self.assertEqual(failed["job"]["status"], "failed")
+        self.assertEqual(failed["environment"], first)
+        self.assertEqual(list(home.iterdir()), [])
+        self.manager.prepare(self.pid, session)
+        second = self.finish()["environment"]
+        self.assertEqual(Path(second["path"]), home / "My Study-v2")
+        self.assertTrue(Path(first["path"]).is_dir())
+        saved = self.manager.environments.catalog()["environments"]
+        self.assertEqual([r["label"] for r in saved], ["My Study-v1", "My Study-v2"])
+        spec = json.loads(Path(self.project["notebook"]).read_text())["metadata"]["kernelspec"]
+        self.assertEqual(spec["display_name"], "My Study-v2")
+        self.assertEqual(spec["notebook_python"], second["python"])
+
     def test_compare_replay_and_concurrent_report_edit(self):
         self.prepare()
         p = self.run_analysis({"value": 1})
@@ -389,7 +415,7 @@ class ProjectTests(unittest.TestCase):
         runner.uv = None
         self.assertFalse(runner.status()["available"])
         with self.assertRaises(ProjectError):
-            runner.prepare(self.root / "build", "irrelevant", None)
+            runner.prepare(self.root / "build", "irrelevant", None, venv=self.root / "test-v1")
         runner.close()
 
     def test_result_validation_and_fixed_tolerance(self):

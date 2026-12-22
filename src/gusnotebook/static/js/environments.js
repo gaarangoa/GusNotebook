@@ -24,7 +24,7 @@ window.EnvironmentCatalog = (() => {
   function render(result) {
     data = result;
     const path = envElement('root');
-    path.textContent = data.location.length > 27 ? '…/' + data.location.split('/').pop() : data.location;
+    path.textContent = data.location.length > 27 ? '…/' + data.location.split('/').pop() : data.location || 'Session folder';
     path.title = data.location;
     list.replaceChildren();
     if (!data.environments.length) {
@@ -79,12 +79,12 @@ window.EnvironmentCatalog = (() => {
     visible = open;
   }
   window.addEventListener('workspace-ready', refresh, {once:true});
-  return {refresh, save, sync, markActive, label, get defaultLocation() { return data.default_location; }};
+  return {refresh, save, sync, markActive, label, get location() { return data.location; }};
 })();
 
 async function browseCatalogPath(storage) {
   const field = envElement(storage ? 'home' : 'path');
-  const path = await openDirPicker(fileState.path, storage
+  const path = await openDirPicker(EnvironmentCatalog.location || fileState.path, storage
     ? {mode:'directory', title:'Choose the environments folder'} : {title:'Select an existing environment'});
   if (!path) return;
   field.value = path;
@@ -117,12 +117,10 @@ function environmentError(message = '') {
   envElement('error').hidden = !message;
 }
 
-function environmentDestination() {
-  const location = envElement('location').value.trim();
-  const parent = location.replace(/\/+$/, '');
-  const name = envElement('name').value.trim();
-  envElement('destination').textContent = location && name
-    ? `New environment: ${parent}/${name}` : 'Choose the parent folder for the new environment.';
+function environmentDestination(name = '', location = '') {
+  envElement('name').value = name;
+  envElement('location').textContent = location;
+  envElement('leaf').textContent = name ? (location.endsWith('/') ? '' : '/') + name : '';
 }
 
 function environmentControls() {
@@ -153,8 +151,35 @@ function environmentView(view) {
     envElement(name + '-tab').setAttribute('aria-selected', String(name === view));
   }
   environmentControls();
+  if (view === 'create' && environmentState.creationError) environmentError(environmentState.creationError);
+  if (view === 'create' && environmentState.job?.status === 'ready') {
+    envElement('progress').hidden = true;
+    loadEnvironmentDestination();
+  }
   if (view === 'packages' && !environmentState.info && envElement('select').value) {
     inspectEnvironment(envElement('select').value);
+  }
+}
+
+function setEnvironmentDestination(data) {
+  environmentState.creationError = data.location_error || (data.uv_available ? '' :
+    'Install uv on the machine running GusNotebook to create environments.');
+  environmentState.available = !environmentState.creationError;
+  environmentDestination(data.suggested_name, data.location);
+  if (environmentState.view === 'create') environmentError(environmentState.creationError);
+}
+
+async function loadEnvironmentDestination() {
+  const generation = environmentState.generation;
+  environmentState.available = false;
+  environmentControls();
+  try {
+    const data = await api('/api/environments', {headers: environmentHeaders()});
+    if (generation !== environmentState.generation) return;
+    setEnvironmentDestination(data);
+    environmentControls();
+  } catch (error) {
+    if (generation === environmentState.generation) environmentError(errText(error));
   }
 }
 
@@ -179,6 +204,7 @@ async function openEnvironments(view = 'create', python = null, editing = null) 
   }
   environmentState.opener = document.activeElement;
   environmentState.available = false;
+  environmentState.creationError = '';
   environmentState.info = null;
   environmentState.job = null;
   clearTimeout(environmentState.timer);
@@ -196,17 +222,15 @@ async function openEnvironments(view = 'create', python = null, editing = null) 
     envElement('save').disabled = true;
     await EnvironmentCatalog.refresh();
     if (generation !== environmentState.generation) return;
-    envElement('home').value = envElement('root').title;
+    envElement('home').value = EnvironmentCatalog.location || '';
     envElement('save').disabled = false;
     return envElement('home').focus();
   }
-  envElement('location').value = '';
   environmentDestination();
   try {
     const data = await api('/api/environments', {headers: environmentHeaders()});
     if (generation !== environmentState.generation) return;
-    environmentState.available = data.uv_available;
-    envElement('location').value = data.location;
+    setEnvironmentDestination(data);
     envElement('python').placeholder = 'Default: ' + data.default_python;
     for (const environment of data.environments) environmentOption(environment);
     const selected = python || (activeTab() || {}).python || data.default_python;
@@ -217,13 +241,9 @@ async function openEnvironments(view = 'create', python = null, editing = null) 
     const job = data.jobs.find(job => ['creating', 'installing', 'inspecting'].includes(job.status)) ||
       (previous && data.jobs.find(job => job.id === previous.id));
     if (job && view === 'create') showEnvironmentJob(job);
-    if (!data.uv_available && environmentState.view === 'create') {
-      environmentError('Install uv on the machine running GusNotebook to create environments. Installed packages can still be inspected.');
-    }
     environmentControls();
-    environmentDestination();
     if (environmentState.view === 'packages' && !environmentState.info) await inspectEnvironment(selected);
-    else if (!job && environmentState.view === 'create') envElement('name').focus();
+    else if (!job && environmentState.view === 'create') envElement('python').focus();
   } catch (error) {
     if (generation === environmentState.generation) environmentError(errText(error));
   }
@@ -237,15 +257,8 @@ function closeEnvironments() {
   if (environmentState.opener && environmentState.opener.isConnected) environmentState.opener.focus();
 }
 
-async function browseEnvironmentLocation() {
-  const current = envElement('location').value;
-  const path = await openDirPicker(current === EnvironmentCatalog.defaultLocation ? fileState.path : current || fileState.path,
-    {mode: 'directory', title: 'Choose the environment location'});
-  if (path) { envElement('location').value = path; environmentDestination(); }
-}
-
 async function browseEnvironmentRepository() {
-  const path = await openDirPicker(fileState.path || envElement('location').value,
+  const path = await openDirPicker(fileState.path || envElement('location').textContent,
     {mode: 'directory', title: 'Choose a local Python repository'});
   if (path) {
     const repositories = envElement('repositories').value.trim().split('\n').filter(Boolean);
@@ -262,9 +275,8 @@ async function createEnvironment() {
   envElement('fields').disabled = true;
   try {
     const job = await api('/api/environments', {method: 'POST', headers: environmentHeaders(),
-      body: JSON.stringify({name: envElement('name').value.trim(),
-        description: envElement('description').value.trim(),
-        location: envElement('location').value.trim(), python: envElement('python').value.trim(),
+      body: JSON.stringify({description: envElement('description').value.trim(),
+        python: envElement('python').value.trim(),
         packages: envElement('requirements').value, repositories: envElement('repositories').value,
         editable: envElement('editable').checked})});
     if (generation === environmentState.generation) showEnvironmentJob(job);
@@ -277,6 +289,7 @@ async function createEnvironment() {
 
 function showEnvironmentJob(job) {
   environmentState.job = job;
+  environmentDestination(job.name, job.path.slice(0, -job.name.length - 1) || '/');
   envElement('progress').hidden = false;
   const labels = {creating: 'Creating the Python environment…', installing: 'Installing packages…',
     inspecting: 'Reading installed packages…', ready: 'Environment ready', failed: 'Creation failed', cancelled: 'Creation cancelled'};
@@ -370,7 +383,7 @@ function renderEnvironmentPackageRows() {
 function refreshEnvironmentPackages() { return inspectEnvironment(envElement('select').value); }
 
 async function browseInstalledEnvironment() {
-  const chosen = await openDirPicker(fileState.path);
+  const chosen = await openDirPicker(EnvironmentCatalog.location || fileState.path);
   if (chosen) await inspectEnvironment(chosen);
 }
 

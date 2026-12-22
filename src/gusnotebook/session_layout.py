@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import stat
+import unicodedata
 
 from .data_catalog import CatalogError, _directory, _relative
 from .project_files import parent_fd, read_file
@@ -18,6 +19,13 @@ def defaults():
     # Opening the app or upgrading an old session must never write to its folder.
     return dict(organization="free", artifacts="", folders=dict(zip(FOLDERS, FOLDERS)),
                 allow_dataset_writes=False)
+
+
+def folder_name(title):
+    """Use the session title as a single safe path component."""
+    title = unicodedata.normalize("NFC", title)
+    safe = "".join(c if c.isprintable() and c not in "/\\:" else "-" for c in title)
+    return safe.strip(" .-") or "Session"
 
 
 def _text(value):
@@ -51,7 +59,20 @@ def check_destination(catalog, path, allowed_base=None):
         raise CatalogError("The dataset mount is offline.")
 
 
-def configure(catalog, root, current, changes):
+def _artifact_folder(value, title):
+    """Accept either a parent or the session folder itself. Never create a missing mount."""
+    name = folder_name(title)
+    selected = Path(value)
+    if unicodedata.normalize("NFC", selected.name).lower() == name.lower():
+        target = Path(directory(str(selected.parent))) / selected.name
+    else:
+        target = Path(directory(value)) / name
+    if target.is_symlink() or (target.exists() and not target.is_dir()):
+        raise CatalogError(f"The artifacts folder is a link or a file. Choose another folder: {target}")
+    return target
+
+
+def configure(catalog, root, current, changes, *, session_name):
     layout = {**current, **{k: changes[k] for k in FIELDS if k in changes}}
     if layout["organization"] not in ("standard", "free", "custom"):
         raise CatalogError("Choose Standard, Free or Custom organization.")
@@ -67,9 +88,14 @@ def configure(catalog, root, current, changes):
         raise CatalogError("Use a distinct folder name for each category.")
     layout["folders"] = names
     value = _text(layout["artifacts"])
-    layout["artifacts"] = directory(value) if value else ""
-    base = Path(layout["artifacts"] or root)
-    if layout["artifacts"] and not os.access(base, os.W_OK):
+    # Save the final path so a later rename or unrelated settings edit does
+    # not redirect old sessions or append the session name a second time.
+    if value and "artifacts" in changes:
+        base = _artifact_folder(value, session_name)
+    else:
+        base = Path(directory(value) if value else root)
+    layout["artifacts"] = str(base) if value else ""
+    if value and not os.access(base if base.exists() else base.parent, os.W_OK | os.X_OK):
         raise CatalogError("Choose a writable artifacts folder.")
     allowed = base if layout["artifacts"] and layout["allow_dataset_writes"] else None
     if layout["artifacts"] or layout["organization"] != "free":
@@ -83,6 +109,11 @@ def configure(catalog, root, current, changes):
             check_destination(catalog, dirs[k], None if k == "code" else allowed)
             if dirs[k].is_symlink() or (dirs[k].exists() and not dirs[k].is_dir()):
                 raise CatalogError(f"Choose another folder for {k}. The destination is a link or a file.")
+    if value and "artifacts" in changes and not base.exists():
+        # Only the last component can be new. Check dataset permissions and
+        # all layout conflicts before creating anything in the chosen folder.
+        with _directory({"path": str(base.parent)}, Path(base.name), create=True):
+            pass
     return layout
 
 

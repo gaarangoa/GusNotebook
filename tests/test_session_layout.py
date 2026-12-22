@@ -16,6 +16,7 @@ class SessionLayoutTests(unittest.TestCase):
         self.base = Path(temp.name).resolve()
         self.project = self.base / 'Study'
         self.artifacts = self.base / 'Outputs'
+        self.destination = self.artifacts / 'Study'
         self.inputs = self.base / 'Shared'
         for directory in (self.project, self.artifacts, self.inputs):
             directory.mkdir()
@@ -54,18 +55,18 @@ class SessionLayoutTests(unittest.TestCase):
         self.assertEqual(self.output('reports', 'a.html'), self.project / 'results/reports/a.html')
         self.assertFalse((self.project / 'data').exists())
         self.assertEqual(self.edit(artifacts=str(self.artifacts)).status_code, 200)
-        self.assertEqual(self.output('models', 'a.bin'), self.artifacts / 'models/a.bin')
+        self.assertEqual(self.output('models', 'a.bin'), self.destination / 'models/a.bin')
         self.assertEqual(self.output('notebooks', 'b.ipynb'), self.project / 'code/notebooks/b.ipynb')
-        self.assertTrue((self.artifacts / 'models').is_dir())
-        self.assertFalse((self.artifacts / 'models/a.bin').exists())
+        self.assertTrue((self.destination / 'models').is_dir())
+        self.assertFalse((self.destination / 'models/a.bin').exists())
         restored = SessionStore(self.state.store.path)
         self.assertEqual(restored.get(self.sid).browser_path, str(self.inputs))
         self.assertEqual(restored.get(self.sid).instructions, 'Use reproducible outputs.')
-        self.assertEqual(restored.get(self.sid).layout['artifacts'], str(self.artifacts))
+        self.assertEqual(restored.get(self.sid).layout['artifacts'], str(self.destination))
         self.assertEqual(restored.get(self.initial).layout['artifacts'], '')
         reply = self.client.post('/api/prompt', json={'prompt':'make a figure'})
         hint = reply.json['layout_context']
-        self.assertIn(str(self.artifacts), hint)
+        self.assertIn(str(self.destination), hint)
         self.assertIn('data/processed/', hint)
         self.assertNotIn(str(self.inputs), hint)
         self.assertLess(len(hint), 700)
@@ -100,6 +101,48 @@ class SessionLayoutTests(unittest.TestCase):
         git('add', '-f', 'results/reports/r.html')
         self.edit(organization='standard')
         self.assertIn('results/reports/r.html', git('ls-files'))
+
+    def test_artifacts_use_the_session_name_once_and_do_not_move_on_rename(self):
+        self.create(organization='free')
+        saved = self.edit(name='Trial A', artifacts=str(self.artifacts))
+        folder = self.artifacts / 'Trial A'
+        self.assertEqual(saved.json['artifacts'], str(folder))
+        self.assertTrue(folder.is_dir())
+        self.assertEqual(list(folder.iterdir()), [])
+        for choice in (self.artifacts, str(folder) + '/', folder):
+            self.assertEqual(self.edit(artifacts=str(choice)).json['artifacts'], str(folder))
+        self.assertFalse((folder / 'Trial A').exists())
+        self.assertEqual(self.edit(name='Renamed').json['artifacts'], str(folder))
+        self.assertEqual(self.output('reports', 'report.html'), folder / 'results/reports/report.html')
+        self.assertEqual(self.edit(artifacts='').json['artifacts'], '')
+        self.assertEqual(self.output('models', 'a.bin'), self.project / 'models/a.bin')
+        self.assertFalse((self.project / 'Renamed').exists())
+
+    def test_artifacts_cannot_escape_the_parent_or_write_through_a_link(self):
+        self.create()
+        self.destination.symlink_to(self.inputs, target_is_directory=True)
+        self.assertEqual(self.edit(artifacts=str(self.artifacts)).status_code, 400)
+        self.assertEqual(self.edit(artifacts=str(self.destination)).status_code, 400)
+        self.assertEqual(list(self.inputs.iterdir()), [])
+        self.destination.unlink()
+        self.destination.write_text('preserve')
+        self.assertEqual(self.edit(artifacts=str(self.artifacts)).status_code, 400)
+        self.assertEqual(self.destination.read_text(), 'preserve')
+        self.assertEqual(self.state.store.get(self.sid).layout['artifacts'], '')
+        response = self.edit(name='../Group/Study', artifacts=str(self.artifacts))
+        self.assertEqual(response.json['artifacts'], str(self.artifacts / 'Group-Study'))
+        self.assertTrue((self.artifacts / 'Group-Study').is_dir())
+        self.assertFalse((self.base / 'Group').exists())
+
+    def test_output_permissions_checked_before_creating_the_session_folder(self):
+        self.create()
+        self.state.data_catalog.manage(dict(action='add', path=str(self.inputs), writable=False))
+        self.assertEqual(self.edit(artifacts=str(self.inputs), allow_dataset_writes=True).status_code, 400)
+        self.assertFalse((self.inputs / 'Study').exists())
+        code = self.project / 'code'
+        code.mkdir()
+        self.assertEqual(self.edit(artifacts=str(code)).status_code, 400)
+        self.assertFalse((code / 'Study').exists())
 
     def test_free_to_custom_and_rejected_edits(self):
         existing = self.project / 'existing.py'
@@ -154,8 +197,8 @@ class SessionLayoutTests(unittest.TestCase):
         self.state.data_catalog.manage(dict(action='add', path=str(self.inputs), name='Lab', writable=True))
         self.create(artifacts=str(self.artifacts))
         self.assertEqual(self.output('processed','p.csv',str(sample)),
-                         self.artifacts / 'data/processed/Lab/run1/p.csv')
-        self.assertEqual(self.output('processed','p.csv'), self.artifacts / 'data/processed/p.csv')
+                         self.destination / 'data/processed/Lab/run1/p.csv')
+        self.assertEqual(self.output('processed','p.csv'), self.destination / 'data/processed/p.csv')
         self.output('standardized','a.parquet',str(sample),400)
         self.assertFalse((self.inputs / 'raw/standardized').exists())
         self.assertEqual(self.edit(artifacts=str(self.inputs)).status_code, 400)
@@ -165,12 +208,12 @@ class SessionLayoutTests(unittest.TestCase):
         copy.write_text('converted')
         self.output('standardized','a.parquet',str(sample),400)
         self.assertEqual(sample.read_text(), 'original')
-        self.assertEqual(self.output('models','model.bin'), self.artifacts / 'models/model.bin')
+        self.assertEqual(self.output('models','model.bin'), self.destination / 'models/model.bin')
         self.output('standardized','b.csv',str(self.inputs / 'missing'),400)
         selected = self.inputs / 'exports'
         selected.mkdir()
         self.assertEqual(self.edit(artifacts=str(selected)).status_code, 200)
-        self.assertEqual(self.output('figures','plot.svg'), selected / 'results/figures/plot.svg')
+        self.assertEqual(self.output('figures','plot.svg'), selected / 'Study/results/figures/plot.svg')
         self.assertEqual(self.edit(allow_dataset_writes=False).status_code, 400)
         self.assertEqual(self.edit(artifacts='', allow_dataset_writes=False).status_code, 200)
 
@@ -185,7 +228,7 @@ class SessionLayoutTests(unittest.TestCase):
         data = dict(retrieval=event['id'], path='raw/run/inputs.json')
         saved = self.client.post('/api/data/save', json=data)
         self.assertEqual(saved.status_code, 200, saved.json)
-        path = self.artifacts / 'data/raw/run/inputs.json'
+        path = self.destination / 'data/raw/run/inputs.json'
         self.assertEqual(saved.json['absolute'], str(path))
         self.assertTrue(path.is_file())
         self.assertEqual(self.client.post('/api/data/save', json=data).status_code, 400)

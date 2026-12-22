@@ -161,11 +161,11 @@ def main():
         check("notebook actions use labeled icons", actions.evaluate_all(
             "els => els.map(el => el.getAttribute('aria-label'))"),
               ["Run selected cell", "Add code cell", "Add Markdown cell",
-               "Delete current cell", "Stop", "Restart kernel", "Reload notebook from disk"])
+               "Delete current cell", "Stop", "Restart kernel", "Reload notebook from disk", "Data"])
         check("all actions have an icon and a tooltip", actions.evaluate_all(
             "els => els.every(el => el.title && el.querySelector('svg.icon'))"), True)
-        check("only the two cell types have visible labels", actions.all_inner_texts(),
-              ["", "Code", "Markdown", "", "", "", ""])
+        check("the two cell types and Data have visible labels", actions.all_inner_texts(),
+              ["", "Code", "Markdown", "", "", "", "", "Data"])
         check("only code and Markdown are in the cell type menu",
               pg.locator("#type-menu .nl").all_text_contents(), ["Code", "Markdown"])
         check("kernel badge is the env button",
@@ -219,6 +219,8 @@ def main():
                  pg.locator("#venv-menu .venv-item").all_inner_texts()]
         print("     menu:", items)
         check("has a Browse… row", any("Browse" in i for i in items), True)
+        check("has a session folder shortcut when no home is set",
+              pg.locator("#venv-menu .venv-folder").get_attribute("title"), pg.evaluate("api('/api/tabs').then(t => t.session_root)"))
         check("marks the current env", pg.locator("#venv-menu .venv-item.current").count(), 1)
         check("run-all moved into the menu", any("Run all" in i for i in items), True)
         check("clear moved into the menu", any("Clear all" in i for i in items), True)

@@ -216,7 +216,8 @@ def revoke(project_id, source_id):
 
 @project_routes.post("/api/projects/<project_id>/prepare")
 def prepare(project_id):
-    return jsonify(manager().prepare(project_id)), 202
+    from .app import environment_session
+    return jsonify(manager().prepare(project_id, session=environment_session())), 202
 
 
 @project_routes.post("/api/projects/<project_id>/analyses/<analysis_id>")

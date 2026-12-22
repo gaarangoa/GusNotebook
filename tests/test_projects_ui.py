@@ -33,6 +33,12 @@ def main():
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto(url, wait_until="domcontentloaded")
         page.wait_for_function("booted")
+        home = work.parent / "Environments"
+        home.mkdir()
+        page.evaluate("""async location => {
+          await api('/api/sessions/' + currentSession, {method:'POST', body:JSON.stringify({name:'Research'})});
+          await api('/api/environments/catalog', {method:'POST', body:JSON.stringify({action:'location', location})});
+        }""", str(home))
         expect(page.locator('#project-workspace')).to_have_count(0)
         page.evaluate("openTerminal(null, 'shell').then(t => t.id)")
         page.wait_for_function("activeTerm && findTerm(activeTerm)?.ws?.readyState === WebSocket.OPEN")
@@ -116,6 +122,9 @@ def main():
         command('prepare')
         project = finish('prepare')
         root = Path(project['path'])
+        assert Path(project['environment']['python']) == home / 'Research-v1/bin/python'
+        assert not (root / 'data/environment/.venv').exists()
+        assert 'Research-v1' in subprocess.check_output([cli, 'env', 'list'], env=env, cwd=work, text=True)
         notebook_path = root / 'code/notebooks/analysis.ipynb'
         code = code_of((BUNDLED_DIR / 'd3-visualization/SKILL.md').read_text()).replace(
             'data = [{"label": "A", "value": 18}, {"label": "B", "value": 32}, {"label": "C", "value": 24}]',

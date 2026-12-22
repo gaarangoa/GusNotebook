@@ -951,7 +951,12 @@ function renderVenvMenu(data) {
     </div>`;
   }).join('');
 
-  document.getElementById('venv-menu').innerHTML = rows +
+  const folder = data.location ? `<div role="button" tabindex="0" class="venv-item venv-folder"
+      title="${escapeAttr(data.location)}" onclick="browseVenv(this.title)">
+      ${icon('folderOpen')}<span class="vl">${data.configured ? 'Environments folder' : 'Session folder'}</span>
+      <span class="vo"><bdi dir="ltr">${escapeHtml(data.location)}</bdi></span>
+    </div>` : '';
+  document.getElementById('venv-menu').innerHTML = folder + rows +
     '<div class="venv-sep"></div>' +
     `<div role="button" tabindex="0" class="venv-item" onclick="openEnvironments()"><span class="vl">Create environment…</span></div>` +
     `<div role="button" tabindex="0" class="venv-item" onclick="browseVenv()">
@@ -976,14 +981,15 @@ let dirPickSelected = null;
 let dirPickMode = 'environment';
 let dirPickGeneration = 0;
 
-async function browseVenv() {
+async function browseVenv(folder) {
+  closeVenvMenu();
   const start = (activeTab() || {}).python
     ? require_path_parent((activeTab() || {}).python)
     : null;
   // Fall back to the active notebook's directory, then the browsed directory —
   // both are already accessible so we avoid triggering macOS TCC on a parent.
   const fallback = active ? active.split('/').slice(0, -1).join('/') : fileState.path;
-  const chosen = await openDirPicker(start || fallback);
+  const chosen = await openDirPicker(folder || start || fallback);
   if (chosen) setVenv(chosen);
 }
 

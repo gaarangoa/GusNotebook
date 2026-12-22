@@ -8,13 +8,25 @@ import unittest
 from unittest.mock import patch
 
 from gusnotebook.app import create_app, close_app
+from gusnotebook.sessions import Session
 from gusnotebook.environments import EnvironmentManager, inspect_packages
+
+
+def fake_run(job, command, log=True):
+    if "venv" in command:
+        target = Path(job["path"])
+        (target / "bin").mkdir()
+        (target / "bin/python").symlink_to(sys.executable)
+        (target / "pyvenv.cfg").write_text("home = test\n")
+        return "Created environment\n"
+    return json.dumps({"version": "3.12.0", "packages": [{"name": "ipykernel", "version": "7.0"}]})
 
 
 class EnvironmentTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name).resolve()
+        self.session = Session("workspace", "Analysis", self.root)
         self.manager = EnvironmentManager(self.root / "environments.json", uv=sys.executable)
 
     def tearDown(self):
@@ -22,7 +34,7 @@ class EnvironmentTests(unittest.TestCase):
         self.temp.cleanup()
 
     def request(self, **values):
-        return {"name": "analysis", "location": str(self.root), **values}
+        return {"name": ".venv", "location": str(self.root / "override"), **values}
 
     def finish(self, job):
         self.manager.jobs[job["id"]]["_thread"].join(timeout=10)
@@ -30,22 +42,13 @@ class EnvironmentTests(unittest.TestCase):
         self.assertIn(result["status"], {"ready", "failed", "cancelled"}, result)
         return result
 
-    def fake_run(self, job, command, log=True):
-        if "venv" in command:
-            target = Path(job["path"])
-            (target / "bin").mkdir()
-            (target / "bin/python").symlink_to(sys.executable)
-            (target / "pyvenv.cfg").write_text("home = test\n")
-            return "Created environment\n"
-        return json.dumps({"version": "3.12.0", "packages": [{"name": "ipykernel", "version": "7.0"}]})
-
     def test_creation_preserves_requirements_and_repository_arguments(self):
         repository = self.root / "local repo's source"
         repository.mkdir()
         (repository / "pyproject.toml").write_text('[project]\nname="sample"\nversion="1.0"\n')
-        with patch.object(self.manager, "_run", side_effect=self.fake_run) as runner:
+        with patch.object(self.manager, "_run", side_effect=fake_run) as runner:
             job = self.manager.create(self.request(packages="numpy>=1,<3\nrequests[socks]==2.32.0",
-                repositories=str(repository), editable=True), "workspace")
+                repositories=str(repository), editable=True), self.session)
             result = self.finish(job)
         self.assertEqual(result["status"], "ready", result)
         command = runner.call_args_list[1].args[1]
@@ -53,23 +56,22 @@ class EnvironmentTests(unittest.TestCase):
         self.assertIn("requests[socks]==2.32.0", command)
         self.assertEqual(command[command.index("--editable") + 1], str(repository))
         self.assertIn("ipykernel", command)
-        self.assertEqual(command[command.index("--python") + 1], str(self.root / "analysis/bin/python"))
+        self.assertEqual(command[command.index("--python") + 1], str(self.root / "Analysis-v1/bin/python"))
         reloaded = EnvironmentManager(self.root / "environments.json", uv=sys.executable)
-        self.assertEqual(reloaded.registered()[0]["prefix"], str(self.root / "analysis"))
+        self.assertEqual(reloaded.registered()[0]["prefix"], str(self.root / "Analysis-v1"))
 
     def test_existing_directory_and_invalid_inputs_are_untouched(self):
         existing = self.root / "existing"
         existing.mkdir()
         sentinel = existing / "valuable.txt"
         sentinel.write_text("keep this")
-        for body in (self.request(name="existing"), self.request(name="../escape"),
-                     self.request(packages="--target /tmp/elsewhere"),
-                     self.request(location="relative"),
+        for body in (self.request(packages="--target /tmp/elsewhere"),
+                     self.request(python="--invalid"),
                      self.request(repositories=str(self.root))):
             with self.subTest(body=body), self.assertRaises((ValueError, OSError)):
-                self.manager.create(body, "workspace")
+                self.manager.create(body, self.session)
         self.assertEqual(sentinel.read_text(), "keep this")
-        self.assertFalse((self.root / "analysis").exists())
+        self.assertFalse((self.root / "Analysis-v1").exists())
 
     def test_install_failure_removes_only_the_new_environment(self):
         sentinel = self.root / "keep.txt"
@@ -78,13 +80,13 @@ class EnvironmentTests(unittest.TestCase):
         def run(job, command, log=True):
             if "pip" in command:
                 raise RuntimeError("No matching version was found")
-            return self.fake_run(job, command, log)
+            return fake_run(job, command, log)
 
         with patch.object(self.manager, "_run", side_effect=run):
-            result = self.finish(self.manager.create(self.request(), "workspace"))
+            result = self.finish(self.manager.create(self.request(), self.session))
         self.assertEqual(result["status"], "failed")
         self.assertIn("No matching version", result["error"])
-        self.assertFalse((self.root / "analysis").exists())
+        self.assertFalse((self.root / "Analysis-v1").exists())
         self.assertEqual(sentinel.read_text(), "keep this")
         self.assertEqual(self.manager.registered(), [])
 
@@ -93,7 +95,7 @@ class EnvironmentTests(unittest.TestCase):
         executable.write_text(f"#!{sys.executable}\nimport time\nprint('started', flush=True)\ntime.sleep(60)\n")
         executable.chmod(0o755)
         self.manager.uv = str(executable)
-        job = self.manager.create(self.request(), "workspace")
+        job = self.manager.create(self.request(), self.session)
         deadline = time.monotonic() + 5
         while "started" not in self.manager.get(job["id"], "workspace")["log"]:
             self.assertLess(time.monotonic(), deadline)
@@ -102,50 +104,75 @@ class EnvironmentTests(unittest.TestCase):
             self.manager.cancel(job["id"], "other-workspace")
         self.manager.cancel(job["id"], "workspace")
         self.assertEqual(self.finish(job)["status"], "cancelled")
-        self.assertFalse((self.root / "analysis").exists())
+        self.assertFalse((self.root / "Analysis-v1").exists())
 
     def test_catalog_folder_is_independent_of_the_workspace_and_survives_restart(self):
         home = self.root / "Python setups"
         home.mkdir()
         self.manager.manage(dict(action="location", location=str(home)))
-        with patch.object(self.manager, "_run", side_effect=self.fake_run):
-            job = self.manager.create(dict(name="Training", description="Train on GPU"), "workspace")
+        with patch.object(self.manager, "_run", side_effect=fake_run):
+            job = self.manager.create(self.request(description="Train on GPU", location=str(self.root)), self.session)
             self.assertEqual(self.finish(job)["status"], "ready")
         restored = EnvironmentManager(self.manager.registry_path)
         self.addCleanup(restored.close)
         self.assertEqual(restored.location, home)
-        saved = restored.lookup("training")
+        saved = restored.lookup("analysis-v1")
         self.assertEqual(saved["description"], "Train on GPU")
-        self.assertEqual(saved["prefix"], str(home / "Training"))
+        self.assertEqual(saved["prefix"], str(home / "Analysis-v1"))
         self.assertNotIn("packages", saved)
         self.assertEqual(restored.jobs_for("other-session"), [])
-        with self.assertRaisesRegex(ValueError, "already exists"):
-            restored.create(dict(name="TRAINING", location=str(self.root)), "another")
-        restored.manage(dict(action="location", location=""))
-        self.assertEqual(restored.location, self.root / "environments")
-        self.assertFalse(restored.location.exists())
-        self.assertEqual(restored.lookup("training"), saved)
+        self.assertEqual(restored.destination(self.session)["suggested_name"], "Analysis-v2")
+        self.assertFalse((self.root / ".venv").exists())
         home.rename(self.root / "disconnected")
         self.assertFalse(restored.catalog()["environments"][0]["available"])
         with self.assertRaisesRegex(ValueError, "unavailable"):
-            restored.lookup("Training")
+            restored.lookup("Analysis-v1")
         self.assertEqual(restored.registered(), [])
+        with self.assertRaisesRegex(ValueError, "unavailable"):
+            restored.create({}, self.session)
+        self.assertFalse(home.exists())
+        self.assertFalse((self.root / "Analysis-v2").exists())
+        restored.manage(dict(action="location", location=""))
+        self.assertIsNone(restored.location)
+        reset = EnvironmentManager(self.manager.registry_path)
+        self.addCleanup(reset.close)
+        self.assertEqual(reset.destination(self.session),
+                         dict(location=str(self.root), suggested_name="Analysis-v2"))
 
-    def test_default_folder_and_names_are_reserved_before_installation(self):
+    def test_versions_are_reserved_before_installation(self):
         gate = threading.Event()
         def run(job, command, log=True):
             gate.wait(5)
-            return self.fake_run(job, command, log)
+            return fake_run(job, command, log)
         with patch.object(self.manager, "_run", side_effect=run):
-            job = self.manager.create({"name": "Stats"}, "workspace")
-            self.assertEqual(Path(job["path"]), self.root / "environments/Stats")
+            first = self.manager.create({}, self.session)
             try:
+                second = self.manager.create({}, self.session)
+                self.assertEqual(Path(first["path"]), self.root / "Analysis-v1")
+                self.assertEqual(Path(second["path"]), self.root / "Analysis-v2")
                 with self.assertRaisesRegex(ValueError, "already exists"):
-                    self.manager.create(self.request(name="stats"), "other")
-                self.assertFalse((self.root / "stats").exists())
+                    self.manager.manage(dict(action="add", name="analysis-V2", python=sys.executable))
             finally:
                 gate.set()
+            self.assertEqual(self.finish(first)["status"], "ready")
+            self.assertEqual(self.finish(second)["status"], "ready")
+        self.assertEqual(len(self.manager.registered()), 2)
+
+    def test_sanitizes_titles_and_skips_existing_versions(self):
+        self.session.name = "../Group/Study A"
+        existing = self.root / "Group-Study A-v9"
+        existing.mkdir()
+        sentinel = existing / "data"
+        sentinel.write_text("keep")
+        (self.root / "Group-Study A-v8.backup").touch()
+        with patch.object(self.manager, "_run", side_effect=fake_run):
+            job = self.manager.create(self.request(name="../escape"), self.session)
             self.assertEqual(self.finish(job)["status"], "ready")
+        self.assertEqual(Path(job["path"]), self.root / "Group-Study A-v10")
+        self.assertEqual(sentinel.read_text(), "keep")
+        saved = self.manager.lookup("Group-Study A-v10")
+        self.manager.manage(dict(action="remove", id=saved["id"]))
+        self.assertEqual(self.manager.destination(self.session)["suggested_name"], "Group-Study A-v11")
 
     def test_existing_environment_edit_forget_and_duplicate_interpreter(self):
         added = self.manager.manage(dict(action="add", python=sys.executable, name="Kernel"))
@@ -206,10 +233,31 @@ class EnvironmentApiTests(unittest.TestCase):
         self.assertEqual(packages.status_code, 200, packages.json)
         self.assertTrue(packages.json["packages"])
 
+    def test_environment_destination_follows_requesting_session_and_rejects_stale_session(self):
+        folder = self.root / "Study"
+        folder.mkdir()
+        session = self.client.post("/api/sessions", json=dict(
+            name="Team A", root=str(folder), organization="free", switch=False)).json
+        headers = {"X-Session-Id": session["id"]}
+        preview = self.client.get("/api/environments", headers=headers).json
+        self.assertEqual(preview["location"], str(folder))
+        self.assertEqual(preview["suggested_name"], "Team A-v1")
+        manager = self.app.extensions["gusnotebook"].environments
+        with patch.object(manager, "uv", sys.executable), patch.object(manager, "_run", side_effect=fake_run):
+            job = self.client.post("/api/environments", headers=headers,
+                                   json=dict(location=str(self.root), name="env"))
+            self.assertEqual(job.status_code, 202, job.json)
+            self.assertEqual(job.json["path"], str(folder / "Team A-v1"))
+            manager.jobs[job.json["id"]]["_thread"].join(5)
+            self.assertEqual(manager.get(job.json["id"], session["id"])["status"], "ready")
+            self.assertEqual(self.client.post("/api/environments", json={},
+                                              headers={"X-Session-Id": "deleted"}).status_code, 400)
+        self.assertFalse((self.root / "env").exists())
+
     def test_catalog_commands_and_prompt_are_host_local_and_on_demand(self):
         endpoint = "/api/environments/catalog"
         self.assertEqual(self.app.test_client().get(endpoint).status_code, 401)
-        self.assertEqual(self.client.post("/api/prompt",json={"prompt":"hello"}).json["environment_context"], "")
+        self.assertIn("gusnb env create", self.client.post("/api/prompt", json={"prompt":"hello"}).json["environment_context"])
         result = self.client.post(endpoint, json=dict(action="add", name="Analytics", description="numpy and friends",
                                                        python=sys.executable))
         self.assertEqual(result.status_code, 200, result.json)

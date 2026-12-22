@@ -142,10 +142,12 @@ In **Sessions**, click the folder icon beside a session to set its
 **Edit session**. Browse to a local or mounted folder on the computer
 running the session. To create a subfolder there, click **New folder**,
 enter a name and click **Create**. The picker opens the new folder immediately.
-Click **Select** and **Save** to use it for artifacts. Leave the field blank
-or click **Use session folder** to save outputs under the session folder. The selected
-folder is the output root, so choose a separate one for each project if you
-want separate outputs. Changing the setting leaves previous files in place.
+Leave the field blank or click **Use session folder** to keep outputs directly
+under the session folder. For a separate destination, click **Select** and
+check the path in the preview. For a session named `Study A`, choosing
+`/outputs` creates `/outputs/Study A` when you save. Choosing `/outputs/Study A`
+uses it directly. Renaming a session keeps the saved path. Changing the
+destination leaves previous files in place.
 
 | Contents | Standard destination | Base |
 | --- | --- | --- |
@@ -191,14 +193,20 @@ to include a specific ignored report after reviewing it.
 
 Open **Environments** in the left sidebar. The catalog is shared by sessions
 on the same computer. A remote server has its own catalog and interpreters.
-Select **Environments folder** to choose where new environments go. The
-default is `environments/` inside the GusNotebook state directory, normally
-`~/.config/gusnotebook/environments/`. Changing this setting leaves existing
-environments, datasets and session outputs in place.
+Choose **Environments folder** to store all new environments together.
+Leave it blank to store them directly in the current session's root folder.
+If the configured folder is unavailable, creation stops until you reconnect
+it or change the setting. Existing environments stay where they are.
+
+Each creation uses the session title and the next version, such as
+`Study A-v1` and `Study A-v2`. The same rule applies to the notebook
+picker, the catalog, `gusnb env create` and `gusnb project prepare`.
+Open the notebook's kernel menu and click the folder at the top to browse
+its environments, including ones you haven't registered.
 
 - **Add → Create** builds a named environment with uv and includes
   `ipykernel`. You can choose a Python version, packages, editable local
-  repositories and a different folder for this one environment.
+  repositories and a description. Check the destination before creating it.
 - **Add → Add existing** registers a trusted Python environment in place.
   GusNotebook runs its interpreter to read installed package metadata.
   Give it a unique name and a short description of when to use it.
@@ -208,11 +216,13 @@ environments, datasets and session outputs in place.
 - Use the pencil to edit the name or description. **Remove from catalog**
   leaves the environment on disk and preserves notebook bindings.
 
-Claude, Codex and Pi get a short reminder when the catalog has entries.
-They can look up names and packages on demand and choose a matching interpreter.
+Claude, Codex and Pi receive a short reminder to use the managed creation
+commands. They can look up names and packages on demand. Commands run
+independently in a shell, such as `python -m venv`, choose their own paths.
 
 ```sh
 gusnb env list
+gusnb env create --python 3.12 --package pandas --package matplotlib
 gusnb env info "Time series" --filter pandas
 gusnb -n analysis.ipynb env use "Time series"
 ```

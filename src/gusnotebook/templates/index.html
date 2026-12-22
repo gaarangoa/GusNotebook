@@ -589,17 +589,15 @@
         <fieldset id="environment-fields">
           <div class="environment-row">
             <div class="field"><label for="environment-name">Environment name</label>
-              <input id="environment-name" type="text" maxlength="120" placeholder="analysis" oninput="environmentDestination()" autocomplete="off" spellcheck="false"></div>
+              <input id="environment-name" type="text" readonly></div>
             <div class="field"><label for="environment-python">Python version or interpreter</label>
               <input id="environment-python" type="text" placeholder="Default: app Python" autocomplete="off" spellcheck="false">
               <div class="fhelp">For example, 3.12 or an interpreter path. uv can download the requested Python.</div></div>
           </div>
           <div class="field"><label for="environment-description">Description (optional)</label>
             <input id="environment-description" type="text" maxlength="240" placeholder="What should agents use this environment for?"></div>
-          <div class="field"><label for="environment-location">Location</label>
-            <div class="row"><input id="environment-location" type="text" placeholder="/path/to/project" oninput="environmentDestination()" autocomplete="off" spellcheck="false">
-              <button class="tb" onclick="browseEnvironmentLocation()">Browse…</button></div>
-            <div class="fhelp" id="environment-destination">Choose the parent folder for the new environment.</div></div>
+          <div class="field"><label for="environment-destination">Location</label>
+            <output id="environment-destination"><span id="environment-location"></span><strong id="environment-leaf"></strong></output></div>
           <div class="field"><label for="environment-requirements">Packages</label>
             <textarea id="environment-requirements" rows="4" placeholder="pandas&#10;numpy>=2&#10;matplotlib" spellcheck="false"></textarea>
             <div class="fhelp">One package per line, with optional versions or extras. ipykernel is included so the environment can run notebooks.</div></div>
@@ -624,12 +622,12 @@
         </div>
       </section>
       <section id="environment-storage" class="environment-panel" hidden>
-        <div class="field"><label for="environment-home">Default folder for new environments</label>
-          <div class="row"><input id="environment-home" type="text" spellcheck="false" autocomplete="off">
+        <div class="field"><label for="environment-home">Folder for new environments</label>
+          <div class="row"><input id="environment-home" type="text" placeholder="Session folder" spellcheck="false" autocomplete="off">
             <button class="tb" id="environment-home-browse" onclick="browseCatalogPath(true)">Browse…</button></div>
-          <div class="fhelp">Applies to all sessions on this computer. Existing environments stay where they are.</div>
+          <div class="fhelp">Applies to all sessions on this computer. Leave blank to use each session’s folder. Existing environments stay where they are.</div>
         </div>
-        <button class="tb" id="environment-home-reset" onclick="envElement('home').value = EnvironmentCatalog.defaultLocation">Use default folder</button>
+        <button class="tb" id="environment-home-reset" onclick="envElement('home').value = ''">Use session folder</button>
       </section>
       <section id="environment-packages" class="environment-panel" role="tabpanel" aria-labelledby="environment-packages-tab" hidden>
         <div class="field"><label for="environment-select">Environment</label>

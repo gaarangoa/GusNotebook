@@ -1,4 +1,4 @@
-"""Project-local uv environments and bounded, cancellable Python subprocesses.
+"""Versioned uv environments and bounded, cancellable Python subprocesses.
 
 Virtual environments isolate dependencies, not filesystem or network access.
 Only trusted analysis code should be run with this host user's permissions.
@@ -161,7 +161,7 @@ class UvRunner:
             with self.guard:
                 self.processes.discard(process)
 
-    def prepare(self, directory, specification, lock=None, cancel=None):
+    def prepare(self, directory, specification, lock=None, cancel=None, *, venv):
         status = self.status()
         if not status["available"]:
             raise ProjectError(status["message"])
@@ -172,7 +172,6 @@ class UvRunner:
         write_file(definitions / "pyproject.toml", specification)
         if lock:
             write_file(definitions / "uv.lock", lock)
-        venv = directory / ("data/environment/.venv" if compact else "environment/.venv")
         env = {"UV_PROJECT_ENVIRONMENT": str(venv), "UV_NO_BUILD": "1"}
         if not lock:
             self.command([self.uv, "lock", "--python", "3.12"], cwd=definitions, env=env, timeout=900, cancel=cancel)
@@ -183,19 +182,24 @@ class UvRunner:
         return {"runner": "uv", "path": str(venv), "python": python, "python_version": version,
                 "definitions": str(definitions), "uv": status["message"]}, read_file(definitions / "uv.lock")
 
-    def execute(self, environment, snapshot, sources, cancel=None):
+    def execute(self, environment, snapshot, sources, cancel=None, *, verify_package=False):
         if environment.get("runner") != "uv":
             raise ProjectError("Prepare the uv environment before running this project. Older container runs cannot be replayed with uv.")
         root = Path(environment.get("definitions") or Path(environment["path"]).parent.parent)
         if digest(read_file(root / "uv.lock")) != environment["lock_sha256"]:
             raise ProjectError("Prepared lockfile changed; restore it before replaying")
+        if not Path(environment["python"]).is_file():
+            raise ProjectError("The recorded interpreter is unavailable. Reconnect it or prepare a new environment.")
         # Reconcile additions/removals made from the terminal with the saved lock.
         self.command([self.uv, "sync", "--locked", "--no-install-project", "--python", environment["python"]],
                      cwd=root, env={"UV_PROJECT_ENVIRONMENT": environment["path"], "UV_NO_BUILD": "1"},
                      timeout=900, cancel=cancel)
         if self.command([environment["python"], "--version"]).strip() != environment["python_version"]:
             raise ProjectError("Python version changed; prepare the environment again")
-        with tempfile.TemporaryDirectory(prefix="gusnb-analysis-") as temporary:
+        # The wheel check creates a throwaway venv. Keep it inside the
+        # managed version, and remove it along with the worker on exit.
+        parent = environment["path"] if verify_package else None
+        with tempfile.TemporaryDirectory(prefix=".gusnb-analysis-", dir=parent) as temporary:
             output = self.command([environment["python"], str(Path(snapshot) / "worker.py"), str(snapshot), temporary],
                 cwd=temporary, cancel=cancel, env={"GUS_PROJECT_UV": self.uv, "PYTHONDONTWRITEBYTECODE": "1",
                 "VIRTUAL_ENV": environment["path"], "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"})

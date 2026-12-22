@@ -11,12 +11,13 @@ import re
 import threading
 import uuid
 
+from .environments import EnvironmentManager
 from .project_files import ProjectError, digest, encoded, identifier, parent_fd, project_name, read_file, write_file
 from .project_runner import UvRunner, WORKER
 from . import project_templates as templates
 from .project_layout import LAYOUT, GITIGNORE, paths as layout_paths
 from .project_sources import inspect_source, public_source, revision as source_revision, verify_reference
-from . import project_access, project_data
+from . import project_access, project_data, venvs
 
 
 def now():
@@ -88,11 +89,12 @@ def compare_results(original, candidate, rtol=1e-7, atol=1e-10):
 
 
 class ProjectManager:
-    def __init__(self, directory, runner=None, publish=None):
+    def __init__(self, directory, runner=None, publish=None, environments=None):
         self.publish = publish or (lambda *args, **kwargs: None)
         self.directory = Path(directory).resolve()
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.runner = runner or UvRunner()
+        self.environments = environments or EnvironmentManager(self.directory / "environments.json")
         self.guard = threading.RLock()
         self.jobs = {}
         self.registry = self.directory / "registry.json"
@@ -313,8 +315,8 @@ class ProjectManager:
                        "- [analysis.ipynb](notebooks/analysis.ipynb): starting notebook for the first scientific question.\n\n"
                        "Reusable Python modules live in src/project_analysis/. The linked report is ../results/reports/deck.html.\n"
                        "Use Git for code and notebook history. Tests, data, environments and reports are ignored.\n"
-                       "From this code directory, prepare the same uv environment:\n\n"
-                       "```sh\nUV_PROJECT_ENVIRONMENT=../data/environment/.venv uv sync --locked --no-install-project\n```\n")
+                       "In a GusNotebook terminal for this project, prepare the locked environment with "
+                       "`gusnb project prepare`. The session's versioned environment appears in Environments.\n")
             project_access.ensure(project)
             self._event(project, "project_created", name=name)
             return self.view(project["id"])
@@ -405,9 +407,10 @@ class ProjectManager:
         job["_thread"].start()
         return {k: v for k, v in job.items() if not k.startswith("_")}
 
-    def prepare(self, project_id):
+    def prepare(self, project_id, session=None):
         with self.guard:
             project = self._get(project_id)
+            title, folder = (session.name, session.root) if session else (project["name"], project["path"])
             def action(job):
                 root = self._root(project)
                 specification = read_file(self._path(project, "dependencies", "pyproject.toml")).decode()
@@ -420,7 +423,20 @@ class ProjectManager:
                 if project.get("layout") == LAYOUT:
                     tracked_lock = self._path(project, "dependencies", "uv.lock")
                     lock = read_file(tracked_lock) if tracked_lock.exists() else None
-                environment, lock = self.runner.prepare(root, project["specification"], lock, job["_cancel"])
+                target = self.environments.reserve(title, folder)
+                try:
+                    environment, lock = self.runner.prepare(root, project["specification"], lock, job["_cancel"],
+                                                            venv=target)
+                    if job["_cancel"].is_set():
+                        raise ProjectError("Operation cancelled")
+                    python = environment["python"]
+                    self.environments.register_created(target, dict(
+                        python=python, version=environment["python_version"].removeprefix("Python "),
+                        ipykernel=venvs.has_ipykernel(python)))
+                except Exception:
+                    self.environments.discard(target)
+                    raise
+                self.publish("environments_changed")
                 environment.update(lock_sha256=digest(lock), specification_sha256=digest(project["specification"].encode()), prepared_at=now())
                 with self.guard:
                     write_file(self._authority(project) / "uv.lock", lock)
@@ -432,7 +448,7 @@ class ProjectManager:
                     for notebook in self._path(project, "notebooks").glob("*.ipynb"):
                         document = json.loads(read_file(notebook))
                         document.setdefault("metadata", {}).setdefault("kernelspec", {}).update(
-                            name="python3", display_name="Project · uv", language="python",
+                            name="python3", display_name=target.name, language="python",
                             notebook_python=environment["python"])
                         write_file(notebook, encoded(document))
                     self._event(project, "environment_prepared", **environment)
@@ -609,7 +625,7 @@ class ProjectManager:
                 # Run the installed wheel in a fresh worker, with no source on sys.path.
                 request.update(build=False, wheel=wheel, check_generality=True)
                 write_file(directory / "request.json", encoded(request))
-                verified = self.runner.execute(environment, directory, selected, job["_cancel"])
+                verified = self.runner.execute(environment, directory, selected, job["_cancel"], verify_package=True)
                 for source in selected:
                     verify_reference(source)
                 comparison = compare_results(result, validate_result(verified["result"]), **project["tolerances"])

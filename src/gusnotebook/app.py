@@ -948,11 +948,12 @@ def api_new_session():
     root = body.get("root") or str(WORK_DIR)
     try:
         root = session_layout.directory(root)
-        layout = session_layout.configure(runtime().data_catalog, root,
-                                          dict(session_layout.defaults(), organization="standard"), body)
         instructions = body.get("instructions", "")
         if not isinstance(body.get("name", ""), str) or not isinstance(instructions, str):
             raise ValueError("Use plain text for the title and instructions.")
+        layout = session_layout.configure(runtime().data_catalog, root,
+                                          dict(session_layout.defaults(), organization="standard"), body,
+                                          session_name=body.get("name", "").strip() or "Session")
         s = store.create(body.get("name"), root, switch=bool(body.get("switch", True)),
                          layout=layout, instructions=instructions.strip())
     except (OSError, ValueError) as e:
@@ -2200,7 +2201,7 @@ def api_environments():
     found = venvs.discover(near=session.root, current=kernels.default_python,
                           registered=manager.registered(), probe=False)
     return jsonify(environments=found, uv_available=bool(manager.uv),
-                   default_python=kernels.default_python, location=str(manager.location),
+                   default_python=kernels.default_python, **manager.destination(session),
                    jobs=manager.jobs_for(session.id))
 
 
@@ -2209,7 +2210,7 @@ def api_environment_catalog():
     manager = runtime().environments
     try:
         if request.method == "GET":
-            return jsonify(manager.catalog())
+            return jsonify(**manager.catalog(), session_root=request_session().root)
         if request.headers.get("X-Terminal-Id"):
             return jsonify(error="Manage the catalog in the Environments panel."), 403
         body = request.get_json(silent=True)
@@ -2220,13 +2221,21 @@ def api_environment_catalog():
         return jsonify(error=str(exc)), 400
 
 
+def environment_session():
+    session = request_session()
+    requested = request.headers.get("X-Session-Id")
+    if not session or (requested and requested != session.id):
+        raise ValueError("The session is no longer available. Choose a session before creating an environment.")
+    return session
+
+
 @routes.route("/api/environments", methods=["POST"])
 def api_create_environment():
-    body = request.get_json(silent=True) or {}
+    body = request.get_json(silent=True)
     if not isinstance(body, dict):
-        return jsonify(error="Provide the environment name, location, and packages"), 400
+        return jsonify(error="Provide environment settings."), 400
     try:
-        return jsonify(runtime().environments.create(body, request_session_id())), 202
+        return jsonify(runtime().environments.create(body, environment_session())), 202
     except (OSError, ValueError) as exc:
         return jsonify(error=str(exc)), 400
 
@@ -2260,12 +2269,14 @@ def api_venvs():
     current = get_nb(key).get_python() or kernels.default_python
     # The env in use may live nowhere we search (an explicit "Browse…" path),
     # so seed the list with it — otherwise the menu can't show what's current.
-    found = venvs.discover(near=key, current=current,
-                          registered=runtime().environments.registered())
+    manager = runtime().environments
+    found = venvs.discover(near=key, current=current, registered=manager.registered())
     return jsonify({
         "venvs": found,
         "current": current,
         "notebook": key,
+        "location": str(manager.location or request_session().root),
+        "configured": manager.location is not None,
     })
 
 
